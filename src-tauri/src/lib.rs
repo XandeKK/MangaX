@@ -8,12 +8,15 @@ use crate::commands::AppState;
 use crate::database::Database;
 use crate::services::cover_storage::{cache_existing_remote_covers, resolve_local_cover_path};
 use crate::services::monitoring::MonitoringService;
+use crate::services::page_cache::{read_cached_page, write_cached_page};
 use crate::services::safe_http::{safe_fetch, SafeFetchOptions};
 use crate::services::security::{SecurityService, BLOCKED_AD_DOMAINS};
 use crate::services::sources::SourceRegistry;
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{http::Response, Manager};
 use url::Url;
@@ -27,6 +30,7 @@ fn text_response(status: u16, body: &str) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+#[cfg(desktop)]
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Abrir MangaX", true, None::<&str>)?;
     let check_item = MenuItem::with_id(
@@ -157,6 +161,26 @@ pub fn run() {
                         return;
                     }
 
+                    let page_cache_dir = state.db.page_cache_dir();
+                    if let Some(cached) = {
+                        let dir = page_cache_dir.clone();
+                        let key_url = image_url.clone();
+                        tokio::task::spawn_blocking(move || read_cached_page(&dir, &key_url))
+                            .await
+                            .ok()
+                            .flatten()
+                    } {
+                        let resp = Response::builder()
+                            .status(200)
+                            .header("Content-Type", cached.content_type)
+                            .header("Cache-Control", "public, max-age=86400")
+                            .header("X-Content-Type-Options", "nosniff")
+                            .body(cached.bytes)
+                            .unwrap_or_else(|_| text_response(500, "Failed to build cached image response"));
+                        responder.respond(resp);
+                        return;
+                    }
+
                     let Ok(parsed_target) = Url::parse(&image_url) else {
                         responder.respond(text_response(400, "Invalid target URL"));
                         return;
@@ -205,6 +229,12 @@ pub fn run() {
                                 ));
                                 return;
                             }
+                            let cache_body = upstream.body.clone();
+                            let cache_ct = content_type.clone();
+                            let cache_url = image_url.clone();
+                            tokio::task::spawn_blocking(move || {
+                                write_cached_page(&page_cache_dir, &cache_url, &cache_ct, &cache_body);
+                            });
                             let resp = Response::builder()
                                 .status(200)
                                 .header("Content-Type", content_type)
@@ -273,6 +303,7 @@ pub fn run() {
                 monitoring,
             });
 
+            #[cfg(desktop)]
             let _ = setup_tray(app);
             Ok(())
         })
@@ -295,6 +326,9 @@ pub fn run() {
             commands::probe_reader,
             commands::sync_local_covers,
             commands::import_local_cover,
+            commands::import_local_cover_bytes,
+            commands::get_cache_stats,
+            commands::clear_page_cache,
             commands::get_monitor_status,
             commands::run_monitor,
             commands::get_monitor_logs,
@@ -305,5 +339,5 @@ pub fn run() {
             commands::get_diagnostics,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running MangaX desktop application");
+        .expect("error while running MangaX application");
 }

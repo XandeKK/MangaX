@@ -148,41 +148,52 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
-      <div 
-        className="relative w-full max-w-2xl bg-neutral-900 border border-neutral-800 rounded-2xl shadow-2xl overflow-hidden my-8"
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-2xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[94dvh] sm:max-h-[90vh] flex flex-col pb-safe"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mobile grab handle */}
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-neutral-700" />
+        </div>
+
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-neutral-800">
-          <div>
-            <h2 className="text-lg font-bold text-white">Cadastrar Nova Obra</h2>
+        <div className="flex items-center justify-between px-4 py-3 sm:p-6 border-b border-neutral-800 shrink-0">
+          <div className="min-w-0 pr-2">
+            <h2 className="text-base sm:text-lg font-bold text-white">Cadastrar Nova Obra</h2>
             <p className="text-xs text-neutral-400">Adicione por URL ou busque no catálogo oficial MangaDex</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
+            aria-label="Fechar"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:p-1.5 flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Mode Selector Tabs */}
-        <div className="flex border-b border-neutral-800 bg-neutral-950/50 p-1.5 gap-1.5">
+        <div className="flex border-b border-neutral-800 bg-neutral-950/50 p-1.5 gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setMode('url')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-semibold rounded-lg transition-colors ${
+            className={`flex-1 flex items-center justify-center gap-2 min-h-[42px] sm:min-h-0 sm:py-2 text-xs font-semibold rounded-lg transition-colors ${
               mode === 'url' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400 hover:text-white'
             }`}
           >
             <Globe className="w-3.5 h-3.5" />
-            <span>Cadastrar por URL da Fonte</span>
+            <span className="sm:hidden">Por URL</span>
+            <span className="hidden sm:inline">Cadastrar por URL da Fonte</span>
           </button>
           <button
             type="button"
             onClick={() => setMode('search')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-semibold rounded-lg transition-colors ${
+            className={`flex-1 flex items-center justify-center gap-2 min-h-[42px] sm:min-h-0 sm:py-2 text-xs font-semibold rounded-lg transition-colors ${
               mode === 'search' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400 hover:text-white'
             }`}
           >
@@ -192,7 +203,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
         </div>
 
         {/* Content Body */}
-        <div className="p-6">
+        <div className="p-4 sm:p-6 overflow-y-auto touch-scroll-y flex-1">
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-start gap-2.5 text-xs text-rose-300">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
@@ -202,33 +213,33 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
 
           {mode === 'search' ? (
             <div className="space-y-4">
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
-                  placeholder="Ex: Solo Leveling, One Piece, Dandadan, Berserk..."
+                  placeholder="Ex: Solo Leveling, One Piece, Dandadan..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleSearchMangaDex()}
-                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                  className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                 />
                 <button
                   type="button"
                   onClick={handleSearchMangaDex}
                   disabled={isSearching}
-                  className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg transition-colors shrink-0"
+                  className="flex items-center justify-center gap-2 px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg transition-colors shrink-0"
                 >
                   {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
                   <span>Buscar</span>
                 </button>
               </div>
 
-              {/* Search Results Grid */}
-              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              {/* Search Results */}
+              <div className="sm:max-h-72 sm:overflow-y-auto space-y-2 sm:pr-1">
                 {searchResults.map((item) => (
                   <div
                     key={item.id}
                     onClick={() => handleSelectSearchResult(item)}
-                    className="flex items-center gap-3 p-2.5 rounded-xl bg-neutral-950/80 border border-neutral-800 hover:border-amber-400/50 hover:bg-neutral-800/40 cursor-pointer transition-all"
+                    className="flex items-center gap-3 p-2.5 rounded-xl bg-neutral-950/80 border border-neutral-800 hover:border-amber-400/50 active:bg-neutral-800/50 cursor-pointer transition-all"
                   >
                     <div className="w-12 h-16 rounded bg-neutral-900 overflow-hidden shrink-0">
                       {item.coverUrl ? (
@@ -246,7 +257,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                     </div>
                     <button
                       type="button"
-                      className="px-3 py-1.5 text-xs font-semibold text-amber-400 bg-amber-400/10 border border-amber-400/20 rounded-lg hover:bg-amber-400 hover:text-neutral-950 transition-colors shrink-0"
+                      className="px-3 min-h-[38px] sm:min-h-0 sm:py-1.5 text-xs font-semibold text-amber-400 bg-amber-400/10 border border-amber-400/20 rounded-lg hover:bg-amber-400 hover:text-neutral-950 transition-colors shrink-0"
                     >
                       Selecionar
                     </button>
@@ -267,19 +278,19 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                 <label className="block text-xs font-medium text-neutral-300 mb-1.5">
                   URL da Obra ou ID / UUID do MangaDex
                 </label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
-                    placeholder="Cole a URL ou o ID MangaDex (ex: 32d76d19-8a05-4db0-9fc2-e0b0648fe9d0)"
+                    placeholder="Cole a URL ou o ID MangaDex"
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
-                    className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400 font-mono text-xs"
+                    className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                   />
                   <button
                     type="button"
                     onClick={handleExtractFromUrl}
                     disabled={isExtracting || !url.trim()}
-                    className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 rounded-lg border border-neutral-700 transition-colors shrink-0"
+                    className="flex items-center justify-center gap-1.5 px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-white bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 rounded-lg border border-neutral-700 transition-colors shrink-0"
                   >
                     {isExtracting ? (
                       <>
@@ -295,7 +306,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                   </button>
                 </div>
                 {sourceName && (
-                  <p className="mt-1 text-[11px] text-emerald-400 flex items-center gap-1">
+                  <p className="mt-1.5 text-[11px] text-emerald-400 flex items-center gap-1">
                     <Check className="w-3 h-3" />
                     <span>Metadados obtidos via {sourceName}</span>
                   </p>
@@ -303,11 +314,24 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                 {sourceHealth && (
                   <div className="mt-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-white">Automatic source check</p>
-                      <p className="text-[11px] text-neutral-400">{detectedChaptersCount} chapters detected</p>
+                      <p className="text-xs font-semibold text-white">Verificação automática da fonte</p>
+                      <p className="text-[11px] text-neutral-400">{detectedChaptersCount} capítulos detectados</p>
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {Object.entries(sourceHealth).map(([name, status]) => <span key={name} className={`rounded-full border px-2 py-1 text-[10px] ${status === 'working' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : status === 'failed' ? 'border-rose-500/30 bg-rose-500/10 text-rose-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'}`}>{name}: {status}</span>)}
+                    <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                      {Object.entries(sourceHealth).map(([name, healthStatus]) => (
+                        <span
+                          key={name}
+                          className={`rounded-md border px-2 py-0.5 ${
+                            healthStatus === 'working'
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : healthStatus === 'failed'
+                              ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          }`}
+                        >
+                          {name}: {healthStatus}
+                        </span>
+                      ))}
                     </div>
                     {previewWarnings.length > 0 && <p className="mt-2 text-[11px] text-amber-200">{previewWarnings.slice(0, 2).join(' ')}</p>}
                   </div>
@@ -324,7 +348,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Ex: Solo Leveling"
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                   />
                 </div>
                 <div>
@@ -332,7 +356,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                   <select
                     value={type}
                     onChange={(e) => setType(e.target.value as MangaType)}
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white focus:outline-none focus:border-amber-400"
                   >
                     <option value="manga">Mangá</option>
                     <option value="manhwa">Manhwa</option>
@@ -346,22 +370,22 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-neutral-300 mb-1.5">URL ou Arquivo da Imagem da Capa</label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
                       value={coverUrl}
                       onChange={(e) => setCoverUrl(e.target.value)}
-                      placeholder="https://.../cover.jpg ou escolha um arquivo local"
-                      className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                      placeholder="https://.../cover.jpg ou escolha da galeria"
+                      className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                     />
                     <button
                       type="button"
                       onClick={handlePickLocalCover}
-                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-neutral-200 bg-neutral-800 hover:bg-neutral-700 rounded-lg border border-neutral-700 transition-colors shrink-0"
-                      title="Selecionar imagem do computador"
+                      className="flex items-center justify-center gap-1.5 px-3 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-200 bg-neutral-800 hover:bg-neutral-700 rounded-lg border border-neutral-700 transition-colors shrink-0"
+                      title="Selecionar imagem local"
                     >
                       <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Arquivo</span>
+                      <span>Arquivo / Galeria</span>
                     </button>
                   </div>
                 </div>
@@ -370,7 +394,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value as MangaStatus)}
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-amber-400"
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white focus:outline-none focus:border-amber-400"
                   >
                     <option value="ongoing">Em lançamento</option>
                     <option value="completed">Concluído</option>
@@ -388,7 +412,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
                     placeholder="Nome do autor"
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                   />
                 </div>
                 <div>
@@ -398,7 +422,7 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                     value={artist}
                     onChange={(e) => setArtist(e.target.value)}
                     placeholder="Nome do ilustrador"
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                   />
                 </div>
               </div>
@@ -406,11 +430,11 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-neutral-300 mb-1.5">Gêneros</label>
-                  <input type="text" value={genres} onChange={e => setGenres(e.target.value)} placeholder="Ação, aventura, fantasia" className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400" />
+                  <input type="text" value={genres} onChange={e => setGenres(e.target.value)} placeholder="Ação, aventura, fantasia" className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-neutral-300 mb-1.5">Títulos alternativos</label>
-                  <input type="text" value={altTitles} onChange={e => setAltTitles(e.target.value)} placeholder="Separe os títulos por vírgula" className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400" />
+                  <input type="text" value={altTitles} onChange={e => setAltTitles(e.target.value)} placeholder="Separe os títulos por vírgula" className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400" />
                 </div>
               </div>
 
@@ -422,23 +446,23 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Breve descrição da obra..."
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2.5 sm:py-2 text-base sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
                 />
               </div>
 
               {/* Action buttons */}
-              <div className="pt-3 border-t border-neutral-800 flex items-center justify-end gap-3">
+              <div className="pt-3 border-t border-neutral-800 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 text-xs font-semibold text-neutral-400 hover:text-white rounded-lg transition-colors"
+                  className="px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-400 hover:text-white rounded-lg transition-colors"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting || !title.trim()}
-                  className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg transition-colors shadow-sm"
+                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-5 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg transition-colors shadow-sm"
                 >
                   {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>Salvar na Biblioteca</span>
@@ -451,3 +475,4 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
     </div>
   );
 };
+

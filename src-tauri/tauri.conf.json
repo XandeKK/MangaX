@@ -38,7 +38,13 @@
       "icons/icon.ico"
     ],
     "category": "Entertainment",
-    "shortDescription": "Native desktop manga, manhwa, and webtoon tracker and reader.",
-    "longDescription": "MangaX is a native desktop manga, manhwa, manhua, and webtoon library with background chapter monitoring, local cover caching, ad-protected image loading, and an integrated reader."
+    "shortDescription": "Native desktop and mobile manga, manhwa, and webtoon tracker and reader.",
+    "longDescription": "MangaX is a cross-platform desktop and mobile manga, manhwa, manhua, and webtoon library with background chapter monitoring, local cover caching, ad-protected image loading, and a touch-optimized reader.",
+    "android": {
+      "minSdkVersion": 24
+    },
+    "iOS": {
+      "minimumSystemVersion": "14.0"
+    }
   }
 }

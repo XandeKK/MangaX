@@ -8,6 +8,9 @@
 
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+    overflow-x: hidden;
   }
 
   select,
@@ -29,6 +32,44 @@
   }
 }
 
+/* Device safe-area helpers (notches, dynamic island, home indicator) */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Hide horizontal scrollbar on touch carousels/filter bars */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth momentum touch scrolling */
+.touch-scroll-y {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
 /* Custom Reader Filters */
 .reader-filter-night {
   filter: invert(0.88) hue-rotate(180deg) contrast(1.15) brightness(0.92);
@@ -38,7 +79,18 @@
   filter: sepia(0.4) contrast(1.05) brightness(0.92);
 }
 
-/* Custom discreet scrollbar for reader */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Custom discreet scrollbar for desktop */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

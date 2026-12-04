@@ -14,13 +14,26 @@ import {
 const LOCAL_COVER_URL_PATTERN = /^\/api\/covers\/([a-z0-9][a-z0-9_-]*\.webp)$/i;
 
 function getCustomProtocolBase(): string {
-  if (typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent)) {
+  if (typeof navigator !== 'undefined' && /windows|android/i.test(navigator.userAgent)) {
     return 'http://mangax.localhost';
   }
   return 'mangax://localhost';
 }
 
+export function isMobilePlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /android|iphone|ipad|ipod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 export function isDesktopApp(): boolean {
+  return isTauri();
+}
+
+export function isNativeApp(): boolean {
   return isTauri();
 }
 
@@ -60,10 +73,59 @@ export async function openExternalUrl(rawUrl: string): Promise<void> {
   }
 }
 
+function pickImageViaBrowserInput(): Promise<Uint8Array | null> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/*';
+    input.style.display = 'none';
+
+    const cleanup = () => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+    };
+
+    input.onchange = async () => {
+      try {
+        const file = input.files?.[0];
+        cleanup();
+        if (!file) {
+          resolve(null);
+          return;
+        }
+        const buffer = await file.arrayBuffer();
+        resolve(new Uint8Array(buffer));
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
+    };
+
+    input.oncancel = () => {
+      cleanup();
+      resolve(null);
+    };
+
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+
 export async function pickLocalCoverImage(): Promise<string | null> {
   if (!isTauri()) {
-    throw new Error('A seleção de arquivo local está disponível apenas no aplicativo desktop.');
+    throw new Error('A seleção de arquivo local está disponível apenas no aplicativo nativo.');
   }
+
+  // On Android/iOS, native photo/gallery pickers return content URIs rather than direct filesystem paths;
+  // read the selected image bytes in the WebView and hand them to Rust for Lanczos3 WebP resizing.
+  if (isMobilePlatform()) {
+    const bytes = await pickImageViaBrowserInput();
+    if (!bytes || bytes.length === 0) return null;
+    const res = await invoke<{ coverUrl: string }>('import_local_cover_bytes', {
+      bytes: Array.from(bytes),
+    });
+    return res.coverUrl;
+  }
+
   const selected = await open({
     multiple: false,
     directory: false,
@@ -300,6 +362,14 @@ export const api = {
 
   async syncLocalCovers(): Promise<{ migrated: number; skipped: number; failed: number }> {
     return callCommand('sync_local_covers', undefined, 'Falha ao sincronizar capas locais');
+  },
+
+  async getCacheStats(): Promise<{ entryCount: number; totalBytes: number; maxBytes: number }> {
+    return callCommand('get_cache_stats', undefined, 'Falha ao consultar cache de páginas');
+  },
+
+  async clearPageCache(): Promise<number> {
+    return callCommand('clear_page_cache', undefined, 'Falha ao limpar cache de páginas');
   },
 
   // Monitoring

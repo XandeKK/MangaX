@@ -36,7 +36,11 @@ export const MonitoringView: React.FC = () => {
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 10000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadData();
+      }
+    }, 10000);
     return () => clearInterval(interval);
   }, []);
 
@@ -86,21 +90,22 @@ export const MonitoringView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-8 animate-fade-in">
-      
+    <div className="space-y-6 sm:space-y-8 animate-fade-in">
+
       {/* Top Banner and Summary */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-neutral-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 sm:pb-6 border-b border-neutral-800">
         <div>
-          <h1 className="text-xl font-bold text-white tracking-tight">Monitoramento Automático</h1>
+          <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight">Monitoramento Automático</h1>
           <p className="text-xs text-neutral-400 mt-1">
             Agendador em segundo plano com detecção de novos lançamentos e prevenção de duplicatas
           </p>
         </div>
 
         <button
+          type="button"
           onClick={handleRunManual}
           disabled={runningManual}
-          className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg shadow-sm transition-colors shrink-0"
+          className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg shadow-sm transition-colors shrink-0"
         >
           {runningManual ? (
             <>
@@ -117,47 +122,49 @@ export const MonitoringView: React.FC = () => {
       </div>
 
       {manualResult && (
-        <div className="p-3.5 rounded-xl bg-amber-400/10 border border-amber-400/20 text-xs text-amber-200 flex items-center justify-between">
+        <div className="p-3.5 rounded-xl bg-amber-400/10 border border-amber-400/20 text-xs text-amber-200 flex items-center justify-between gap-3">
           <span>{manualResult}</span>
-          <button onClick={() => setManualResult(null)} className="text-amber-400 hover:underline">Dispensar</button>
+          <button type="button" onClick={() => setManualResult(null)} className="text-amber-400 hover:underline shrink-0 min-h-[36px]">
+            Dispensar
+          </button>
         </div>
       )}
 
       {/* Metrics Row (Strict single-level cards) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+        <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-900 border border-neutral-800">
           <div className="flex items-center gap-2 text-xs text-neutral-400 mb-1">
-            <Server className="w-4 h-4 text-emerald-400" />
-            <span>Status do Agendador</span>
+            <Server className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="truncate">Status</span>
           </div>
-          <p className="text-lg font-bold text-emerald-400">Ativo</p>
-          <span className="text-[11px] text-neutral-500">Executando em segundo plano</span>
+          <p className="text-base sm:text-lg font-bold text-emerald-400">Ativo</p>
+          <span className="text-[11px] text-neutral-500">Em segundo plano</span>
         </div>
 
-        <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800">
+        <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-900 border border-neutral-800">
           <div className="flex items-center gap-2 text-xs text-neutral-400 mb-1">
-            <Layers className="w-4 h-4 text-amber-400" />
-            <span>Obras Rastreadas</span>
+            <Layers className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="truncate">Obras</span>
           </div>
-          <p className="text-lg font-bold text-white font-mono tabular-nums">{status?.totalTrackedMangas || 0}</p>
-          <span className="text-[11px] text-neutral-500">{status?.totalSources || 0} fontes cadastradas</span>
+          <p className="text-base sm:text-lg font-bold text-white font-mono tabular-nums">{status?.totalTrackedMangas || 0}</p>
+          <span className="text-[11px] text-neutral-500">{status?.totalSources || 0} fontes</span>
         </div>
 
-        <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800">
+        <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-900 border border-neutral-800">
           <div className="flex items-center gap-2 text-xs text-neutral-400 mb-1">
-            <Clock className="w-4 h-4 text-neutral-400" />
-            <span>Intervalo de Checagem</span>
+            <Clock className="w-4 h-4 text-neutral-400 shrink-0" />
+            <span className="truncate">Intervalo</span>
           </div>
-          <p className="text-lg font-bold text-white font-mono tabular-nums">{status?.checkIntervalMinutes} min</p>
-          <span className="text-[11px] text-neutral-500">Concorrência máx.: {status?.concurrencyLimit}</span>
+          <p className="text-base sm:text-lg font-bold text-white font-mono tabular-nums">{status?.checkIntervalMinutes} min</p>
+          <span className="text-[11px] text-neutral-500">Máx. {status?.concurrencyLimit} paralelas</span>
         </div>
 
-        <div className="p-4 rounded-xl bg-neutral-900 border border-neutral-800">
+        <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-900 border border-neutral-800">
           <div className="flex items-center gap-2 text-xs text-neutral-400 mb-1">
-            <CheckCircle2 className="w-4 h-4 text-neutral-400" />
-            <span>Última Execução</span>
+            <CheckCircle2 className="w-4 h-4 text-neutral-400 shrink-0" />
+            <span className="truncate">Última Checagem</span>
           </div>
-          <p className="text-xs font-medium text-neutral-200 mt-1 line-clamp-1">
+          <p className="text-xs font-medium text-neutral-200 mt-1 line-clamp-1 font-mono tabular-nums">
             {status?.lastRunTimestamp ? new Date(status.lastRunTimestamp).toLocaleTimeString() : 'Recentemente'}
           </p>
           <span className="text-[11px] text-neutral-500 line-clamp-1">{status?.lastCheckSummary}</span>
@@ -165,7 +172,7 @@ export const MonitoringView: React.FC = () => {
       </div>
 
       {/* Configuration & Schedule Tuning */}
-      <div className="p-6 rounded-2xl bg-neutral-900/60 border border-neutral-800">
+      <div className="p-4 sm:p-6 rounded-2xl bg-neutral-900/60 border border-neutral-800">
         <div className="flex items-center gap-2 mb-4">
           <Settings2 className="w-4 h-4 text-amber-400" />
           <h2 className="text-sm font-bold text-white">Configurações do Agendador de Fontes</h2>
@@ -177,7 +184,7 @@ export const MonitoringView: React.FC = () => {
             <select
               value={intervalMin}
               onChange={(e) => setIntervalMin(parseInt(e.target.value, 10))}
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white"
+              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2.5 sm:py-2 text-base sm:text-xs text-white"
             >
               <option value="5">A cada 5 minutos (Mais frequente)</option>
               <option value="15">A cada 15 minutos</option>
@@ -192,9 +199,9 @@ export const MonitoringView: React.FC = () => {
             <select
               value={concurrency}
               onChange={(e) => setConcurrency(parseInt(e.target.value, 10))}
-              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white"
+              className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2.5 sm:py-2 text-base sm:text-xs text-white"
             >
-              <option value="1">1 fonte por vez (Mais seguro / sem sobrecarga)</option>
+              <option value="1">1 fonte por vez (Mais seguro)</option>
               <option value="2">2 fontes paralelas</option>
               <option value="3">3 fontes paralelas (Padrão)</option>
               <option value="5">5 fontes paralelas</option>
@@ -205,7 +212,7 @@ export const MonitoringView: React.FC = () => {
             <button
               type="submit"
               disabled={isSavingConfig}
-              className="w-full py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5"
             >
               {isSavingConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{configSuccess ? 'Salvo com Sucesso!' : 'Atualizar Agendador'}</span>
@@ -214,23 +221,67 @@ export const MonitoringView: React.FC = () => {
         </form>
       </div>
 
-      {/* Verification Logs Table */}
+      {/* Verification Logs: Mobile Cards + Desktop Table */}
       <div className="rounded-2xl bg-neutral-900/60 border border-neutral-800 overflow-hidden">
-        <div className="px-6 py-4 border-b border-neutral-800 flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-4 border-b border-neutral-800 flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-white">Histórico de Verificações das Fontes</h2>
+            <h2 className="text-sm font-bold text-white">Histórico de Verificações</h2>
             <p className="text-xs text-neutral-400">Auditoria dos últimos ciclos de monitoramento</p>
           </div>
           <button
+            type="button"
             onClick={loadData}
-            className="p-1.5 text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
+            className="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:p-1.5 flex items-center justify-center text-neutral-400 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
             title="Atualizar logs"
+            aria-label="Atualizar logs"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Cards (< md) */}
+        <div className="md:hidden divide-y divide-neutral-800/70">
+          {logs.map((log) => (
+            <div key={log.id} className="p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  {log.status === 'new_chapters' ? (
+                    <span className="text-amber-400 font-semibold">Novos Capítulos</span>
+                  ) : log.status === 'error' ? (
+                    <span className="text-rose-400 font-semibold">Erro</span>
+                  ) : (
+                    <span className="text-emerald-400 font-medium">OK</span>
+                  )}
+                  <span aria-hidden="true" className="text-neutral-600">·</span>
+                  <span className="font-mono tabular-nums text-neutral-400">
+                    {new Date(log.timestamp).toLocaleTimeString()}
+                  </span>
+                </div>
+                <span className="font-mono tabular-nums text-[11px] text-neutral-500">{log.duration_ms}ms</span>
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] text-neutral-400 font-mono tabular-nums">
+                <span>{log.chapters_found} cap.</span>
+                {log.new_chapters_count > 0 && (
+                  <span className="text-amber-400 font-bold">+{log.new_chapters_count} novos</span>
+                )}
+              </div>
+
+              {log.message && (
+                <p className="text-xs text-neutral-400 break-words">{log.message}</p>
+              )}
+            </div>
+          ))}
+
+          {logs.length === 0 && (
+            <div className="py-8 px-4 text-center text-neutral-500 text-xs">
+              Nenhum log registrado ainda. O agendador registrará a cada ciclo de verificação.
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Table (>= md) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-neutral-950/80 text-neutral-400 border-b border-neutral-800 font-medium">
               <tr>
@@ -291,3 +342,4 @@ export const MonitoringView: React.FC = () => {
     </div>
   );
 };
+

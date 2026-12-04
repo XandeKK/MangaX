@@ -9,9 +9,10 @@ use crate::models::{
 };
 use crate::services::cover_storage::{
     cache_existing_remote_covers, delete_local_cover_if_unused, ensure_local_cover,
-    import_local_cover_file,
+    import_local_cover_file, save_cover_bytes,
 };
 use crate::services::monitoring::MonitoringService;
+use crate::services::page_cache::{clear_cache, get_cache_stats as read_cache_stats, CacheStats};
 use crate::services::safe_http::{safe_fetch, SafeFetchOptions};
 use crate::services::security::{SecurityService, BLOCKED_AD_DOMAINS};
 use crate::services::sources::mangadex::MangaDexSource;
@@ -1106,6 +1107,37 @@ pub async fn import_local_cover(
     Ok(ImportCoverResponse {
         cover_url: local_url,
     })
+}
+
+#[tauri::command]
+pub async fn import_local_cover_bytes(
+    state: State<'_, AppState>,
+    bytes: Vec<u8>,
+) -> Result<ImportCoverResponse, String> {
+    if bytes.is_empty() {
+        return Err("Arquivo de imagem vazio.".to_string());
+    }
+    if bytes.len() > 15 * 1024 * 1024 {
+        return Err("A imagem selecionada excede o limite de 15 MB.".to_string());
+    }
+    let covers_dir = state.db.covers_dir();
+    let local_url = tokio::task::spawn_blocking(move || save_cover_bytes(&covers_dir, &bytes))
+        .await
+        .map_err(|e| format!("Falha ao processar imagem: {e}"))??;
+
+    Ok(ImportCoverResponse {
+        cover_url: local_url,
+    })
+}
+
+#[tauri::command]
+pub fn get_cache_stats(state: State<'_, AppState>) -> Result<CacheStats, String> {
+    Ok(read_cache_stats(&state.db.page_cache_dir()))
+}
+
+#[tauri::command]
+pub fn clear_page_cache(state: State<'_, AppState>) -> Result<usize, String> {
+    clear_cache(&state.db.page_cache_dir())
 }
 
 // ==================== MONITORAMENTO & LOGS ====================

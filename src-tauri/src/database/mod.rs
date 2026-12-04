@@ -104,6 +104,10 @@ impl Database {
         self.data_dir.join("covers")
     }
 
+    pub fn page_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("page_cache")
+    }
+
     /// Preserve existing `./data/manga_x.sqlite` and `./data/covers/*` when upgrading from the web app.
     fn migrate_legacy_data_if_present(target_dir: &Path, target_db_path: &Path) {
         if target_db_path.exists() {

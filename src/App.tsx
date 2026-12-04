@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Search, Filter, Plus, RefreshCw, BookOpen, Layers, Grid, List, 
-  Clock, CheckCircle, AlertCircle, Sparkles, SlidersHorizontal 
+import {
+  Search, Plus, BookOpen, Grid, List
 } from 'lucide-react';
 import { Header } from './components/Header';
+import { MobileNavBar } from './components/MobileNavBar';
 import { MangaCard } from './components/MangaCard';
 import { MangaDetailModal } from './components/MangaDetailModal';
 import { AddMangaModal } from './components/AddMangaModal';
@@ -14,7 +14,8 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { SourceManagementView } from './components/SourceManagementView';
 import { listen } from '@tauri-apps/api/event';
-import { api, isDesktopApp, proxiedImageUrl } from './services/api';
+import { api, isNativeApp, proxiedImageUrl } from './services/api';
+import { useAppResume, useBackNavigation } from './hooks/usePlatform';
 import { Manga, NotificationItem } from './types';
 
 export default function App() {
@@ -73,9 +74,13 @@ export default function App() {
 
   useEffect(() => {
     loadNotifications();
-    const interval = setInterval(loadNotifications, 15000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadNotifications();
+      }
+    }, 15000);
     let unlisten: (() => void) | undefined;
-    if (isDesktopApp()) {
+    if (isNativeApp()) {
       listen('notifications-updated', () => {
         void loadNotifications();
         void loadMangas();
@@ -90,6 +95,56 @@ export default function App() {
       if (unlisten) unlisten();
     };
   }, [loadNotifications, loadMangas]);
+
+  // Refresh data when returning to the app on Android / iOS
+  useAppResume(
+    useCallback(() => {
+      void loadNotifications();
+      if (!activeReadingChapterId) {
+        void loadMangas();
+      }
+    }, [loadNotifications, loadMangas, activeReadingChapterId])
+  );
+
+  // Android hardware / gesture Back button navigation hierarchy
+  useBackNavigation(
+    Boolean(activeReadingChapterId),
+    useCallback(() => {
+      setActiveReadingChapterId(null);
+      void loadMangas();
+    }, [loadMangas]),
+    'reader'
+  );
+  useBackNavigation(
+    Boolean(selectedMangaId) && !activeReadingChapterId,
+    useCallback(() => setSelectedMangaId(null), []),
+    'manga-detail'
+  );
+  useBackNavigation(
+    isAddModalOpen,
+    useCallback(() => setIsAddModalOpen(false), []),
+    'add-manga'
+  );
+  useBackNavigation(
+    isNotificationsOpen,
+    useCallback(() => setIsNotificationsOpen(false), []),
+    'notifications'
+  );
+  useBackNavigation(
+    isShortcutsOpen,
+    useCallback(() => setIsShortcutsOpen(false), []),
+    'shortcuts'
+  );
+  useBackNavigation(
+    activeTab !== 'library' &&
+      !activeReadingChapterId &&
+      !selectedMangaId &&
+      !isAddModalOpen &&
+      !isNotificationsOpen &&
+      !isShortcutsOpen,
+    useCallback(() => setActiveTab('library'), []),
+    'subtab'
+  );
 
   // Global key listener for shortcuts modal (?)
   useEffect(() => {
@@ -138,6 +193,16 @@ export default function App() {
     }
   };
 
+  const handleQuickRefresh = async (manga: Manga) => {
+    try {
+      await api.refreshManga(manga.id);
+      await loadMangas();
+      await loadNotifications();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const handleReadNotification = async (id: string) => {
     await api.markNotificationRead(id);
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: 1 } : n));
@@ -149,8 +214,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans">
-      
+    <div className="min-h-dvh bg-neutral-950 text-neutral-100 flex flex-col font-sans overflow-x-hidden">
+
       {/* Top Bar Contract Navigation */}
       <Header
         activeTab={activeTab}
@@ -162,30 +227,30 @@ export default function App() {
         isNotificationsOpen={isNotificationsOpen}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        
+      {/* Main Content Area (extra bottom padding on mobile to clear bottom tab bar) */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:py-6 pb-24 md:pb-8 px-safe">
+
         {/* View 1: Biblioteca de Obras */}
         {activeTab === 'library' && (
-          <div className="space-y-6">
-            
+          <div className="space-y-4 sm:space-y-6">
+
             {/* Control Bar: Search & Interactive Filter Segmented Controls */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800">
-              
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 p-3 sm:p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800">
+
               {/* Search input */}
-              <div className="relative flex-1 max-w-md">
+              <div className="relative flex-1 lg:max-w-md">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Pesquisar por título, autor ou gênero..."
+                  placeholder="Pesquisar título, autor ou gênero..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition-colors"
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-xl pl-9 pr-4 py-2.5 sm:py-2 text-base sm:text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400 transition-colors"
                 />
               </div>
 
               {/* Segmented Controls for Types and Unread Filter */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
                 {[
                   { id: 'all', label: 'Todos' },
                   { id: 'unread', label: 'Não Lidos' },
@@ -196,8 +261,9 @@ export default function App() {
                 ].map((t) => (
                   <button
                     key={t.id}
+                    type="button"
                     onClick={() => setTypeFilter(t.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-3 min-h-[38px] sm:min-h-0 sm:py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                       typeFilter === t.id
                         ? 'bg-amber-400 text-neutral-950 font-semibold shadow-sm'
                         : 'text-neutral-400 hover:text-white bg-neutral-950/40 hover:bg-neutral-800'
@@ -209,11 +275,11 @@ export default function App() {
               </div>
 
               {/* Sort selector & Layout toggle */}
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center justify-between sm:justify-start gap-2.5 shrink-0">
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
-                  className="bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  className="flex-1 sm:flex-none bg-neutral-950 border border-neutral-800 rounded-lg px-3 min-h-[40px] sm:min-h-0 sm:py-1.5 text-base sm:text-xs text-white focus:outline-none focus:border-amber-400"
                 >
                   <option value="updated">Mais Recentes</option>
                   <option value="unread">Mais Não Lidos</option>
@@ -221,24 +287,28 @@ export default function App() {
                   <option value="latest_chapter">Maior Capítulo</option>
                 </select>
 
-                <div className="flex items-center p-0.5 bg-neutral-950 border border-neutral-800 rounded-lg">
+                <div className="flex items-center p-0.5 bg-neutral-950 border border-neutral-800 rounded-lg shrink-0">
                   <button
+                    type="button"
                     onClick={() => setViewLayout('grid')}
-                    className={`p-1.5 rounded-md transition-colors ${
+                    className={`min-w-[38px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:p-1.5 flex items-center justify-center rounded-md transition-colors ${
                       viewLayout === 'grid' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-white'
                     }`}
                     title="Exibição em Grade"
+                    aria-label="Exibição em Grade"
                   >
-                    <Grid className="w-3.5 h-3.5" />
+                    <Grid className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                   </button>
                   <button
+                    type="button"
                     onClick={() => setViewLayout('list')}
-                    className={`p-1.5 rounded-md transition-colors ${
+                    className={`min-w-[38px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:p-1.5 flex items-center justify-center rounded-md transition-colors ${
                       viewLayout === 'list' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-white'
                     }`}
                     title="Exibição em Lista"
+                    aria-label="Exibição em Lista"
                   >
-                    <List className="w-3.5 h-3.5" />
+                    <List className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                   </button>
                 </div>
               </div>
@@ -247,21 +317,24 @@ export default function App() {
 
             {/* Error banner */}
             {error && (
-              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 flex items-center justify-between">
+              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 flex items-center justify-between gap-3">
                 <span>{error}</span>
-                <button onClick={loadMangas} className="text-amber-400 hover:underline">Tentar novamente</button>
+                <button type="button" onClick={loadMangas} className="text-amber-400 hover:underline shrink-0 min-h-[36px]">
+                  Tentar novamente
+                </button>
               </div>
             )}
 
             {/* Manga Library Cards Grid */}
             {viewLayout === 'grid' ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
                 {mangas.map((m) => (
                   <MangaCard
                     key={m.id}
                     manga={m}
                     onSelect={(selected) => setSelectedMangaId(selected.id)}
                     onQuickRead={handleQuickRead}
+                    onRefresh={handleQuickRefresh}
                   />
                 ))}
               </div>
@@ -272,40 +345,46 @@ export default function App() {
                   <div
                     key={m.id}
                     onClick={() => setSelectedMangaId(m.id)}
-                    className="flex items-center justify-between p-3 rounded-xl bg-neutral-900/60 border border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/40 cursor-pointer transition-all gap-4"
+                    className="flex items-center justify-between p-2.5 sm:p-3 min-h-[72px] rounded-xl bg-neutral-900/60 border border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/40 active:bg-neutral-800/60 cursor-pointer transition-all gap-3 sm:gap-4"
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       <div className="w-12 h-16 rounded-lg bg-neutral-950 overflow-hidden shrink-0 border border-neutral-800">
                         <img src={proxiedImageUrl(m.cover_url)} alt={m.title} loading="lazy" decoding="async" className="w-full h-full object-cover object-top" />
                       </div>
                       <div className="min-w-0">
                         <h3 className="text-sm font-semibold text-white truncate">{m.title}</h3>
-                        <div className="flex items-center gap-1.5 text-xs text-neutral-400 mt-0.5">
+                        <div className="flex items-center flex-wrap gap-x-1.5 text-xs text-neutral-400 mt-0.5">
                           <span className="capitalize">{m.type}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">Cap. {m.last_known_chapter_number || 0}</span>
                           {m.author && (
                             <>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate">{m.author}</span>
+                              <span aria-hidden="true" className="hidden sm:inline">·</span>
+                              <span className="hidden sm:inline truncate max-w-[200px]">{m.author}</span>
                             </>
                           )}
                         </div>
+                        {m.unread_count > 0 && (
+                          <span className="sm:hidden inline-block mt-1 px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-amber-400 text-neutral-950 rounded">
+                            {m.unread_count} novos
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                       {m.unread_count > 0 && (
-                        <span className="px-2 py-0.5 text-xs font-mono font-semibold bg-amber-400 text-neutral-950 rounded">
+                        <span className="hidden sm:inline-block px-2 py-0.5 text-xs font-mono font-semibold bg-amber-400 text-neutral-950 rounded">
                           {m.unread_count} novos
                         </span>
                       )}
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleQuickRead(m);
                         }}
-                        className="px-3 py-1.5 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors flex items-center gap-1.5"
+                        className="px-3 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 rounded-lg transition-colors flex items-center gap-1.5"
                       >
                         <BookOpen className="w-3.5 h-3.5" />
                         <span>Ler</span>
@@ -318,7 +397,7 @@ export default function App() {
 
             {/* Empty state */}
             {mangas.length === 0 && !loading && (
-              <div className="py-20 text-center flex flex-col items-center justify-center">
+              <div className="py-16 sm:py-20 text-center flex flex-col items-center justify-center px-4">
                 <BookOpen className="w-12 h-12 text-neutral-600 mb-3" />
                 <h3 className="text-base font-bold text-white">Nenhuma obra encontrada</h3>
                 <p className="text-xs text-neutral-400 mt-1 max-w-sm">
@@ -327,8 +406,9 @@ export default function App() {
                     : 'Cadastre sua primeira obra inserindo uma URL ou buscando no catálogo MangaDex.'}
                 </p>
                 <button
+                  type="button"
                   onClick={() => setIsAddModalOpen(true)}
-                  className="mt-5 flex items-center gap-2 px-4 py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 rounded-lg shadow-sm transition-colors"
+                  className="mt-5 flex items-center gap-2 px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 rounded-lg shadow-sm transition-colors"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>Adicionar Primeira Obra</span>
@@ -347,6 +427,9 @@ export default function App() {
         {activeTab === 'sources' && <SourceManagementView />}
 
       </main>
+
+      {/* Mobile Bottom Tab Bar Navigation */}
+      <MobileNavBar activeTab={activeTab} setActiveTab={setActiveTab} />
 
       {/* Manga Detail Modal */}
       {selectedMangaId && (
@@ -386,13 +469,13 @@ export default function App() {
         />
       )}
 
-      {/* Shortcuts Cheat Sheet Modal */}
+      {/* Shortcuts & Touch Gestures Cheat Sheet Modal */}
       <ShortcutsModal
         isOpen={isShortcutsOpen}
         onClose={() => setIsShortcutsOpen(false)}
       />
 
-      {/* Notifications Drawer */}
+      {/* Notifications Drawer / Mobile Bottom Sheet */}
       <NotificationsDrawer
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
@@ -405,3 +488,4 @@ export default function App() {
     </div>
   );
 }
+
