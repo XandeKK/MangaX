@@ -86,25 +86,34 @@ Install the shared toolchain first:
    npm run tauri:android:dev
    ```
    *(Vite automatically binds to `TAURI_DEV_HOST` when Tauri serves over local Wi-Fi/emulator networking.)*
-3. **Build production APK & AAB**:
+3. **Build signed production APK & Google Play AAB**:
+   Configure release signing credentials first (via environment variables `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` or an untracked `src-tauri/gen/android/keystore.properties` file—see `README.md` for full setup and `keytool` commands), then run:
    ```bash
-   # Build universal APK + Play Store AAB
+   # Automatically configures Gradle release signing and builds signed APK + Play Store AAB
    npm run tauri:android:build
 
-   # Or build APK only for sideloading
-   npx tauri android build --apk
+   # Or build signed APK only for sideloading / ADB
+   npm run tauri:android:build:apk
+
+   # Or build signed AAB only for Google Play Store
+   npm run tauri:android:build:aab
+
+   # Verify signature with apksigner
+   npm run tauri:android:verify
    ```
    Output artifacts are placed under:
-   - `src-tauri/gen/android/app/build/outputs/apk/universal/release/`
-   - `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/`
+   - `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
+   - `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`
 
-### Signing for Google Play
-Create a `keystore.properties` file inside `src-tauri/gen/android/` (do **not** commit it to Git):
+### Signing Configuration
+`npm run tauri:android:signing` (also run automatically by `tauri:android:init` and `tauri:android:build*`) patches `src-tauri/gen/android/app/build.gradle.kts` to read credentials from environment variables first and fall back to an untracked `src-tauri/gen/android/keystore.properties` file (see `src-tauri/keystore.properties.example`):
 ```properties
-password=<keystore-password>
-keyAlias=<key-alias>
-storeFile=/absolute/path/to/upload-keystore.jks
+storeFile=/absolute/path/to/mangax-release.jks
+storePassword=<keystore-password>
+keyAlias=mangax-release
+keyPassword=<key-password>
 ```
+Debug builds (`npm run tauri:android:dev`) keep using the standard Android debug keystore. Release tasks fail fast if signing credentials are missing so Gradle never silently produces an unsigned APK.
 
 ---
 

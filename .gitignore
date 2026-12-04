@@ -8,3 +8,11 @@ data/*.sqlite
 *.log
 .env*
 !.env.example
+*.jks
+*.keystore
+*.p12
+*.pk8
+keystore.properties
+key.properties
+src-tauri/gen/android/keystore.properties
+src-tauri/gen/android/key.properties
