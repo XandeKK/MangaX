@@ -1,9 +1,13 @@
 import { Manga, Source, Chapter, ReaderPreferences, NotificationItem, CheckLog, MonitoringStatus } from '../types';
 
+const LOCAL_COVER_URL_PATTERN = /^\/api\/covers\/[a-z0-9][a-z0-9_-]*\.webp$/i;
+
 export function proxiedImageUrl(rawUrl: string | null | undefined): string {
   if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (LOCAL_COVER_URL_PATTERN.test(trimmed)) return trimmed;
   try {
-    const url = new URL(rawUrl);
+    const url = new URL(trimmed);
     if (!['http:', 'https:'].includes(url.protocol)) return '';
     return `/api/proxy/image?url=${encodeURIComponent(url.href)}`;
   } catch { return ''; }

@@ -1,7 +1,8 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getDatabase } from './src/server/db/database';
+import { dbAll, dbRun, getDatabase } from './src/server/db/database';
+import { cacheExistingRemoteCovers } from './src/server/services/cover-storage';
 import { monitoringService } from './src/server/services/monitoring';
 import { apiRouter } from './src/server/routes';
 
@@ -18,6 +19,18 @@ async function startServer() {
   // Initialize SQLite database
   await getDatabase();
   console.log('[Server] SQLite database initialized successfully.');
+
+  // Cache and resize any remote manga covers locally in the background
+  void cacheExistingRemoteCovers(
+    () => dbAll<{ id: string; cover_url: string | null }>('SELECT id, cover_url FROM mangas'),
+    (id, localUrl) => dbRun('UPDATE mangas SET cover_url = ?, updated_at = ? WHERE id = ?', [localUrl, Date.now(), id])
+  ).then(({ migrated, failed }) => {
+    if (migrated > 0 || failed > 0) {
+      console.log(`[Covers] Cached ${migrated} remote cover(s) locally (${failed} failed).`);
+    }
+  }).catch(err => {
+    console.warn('[Covers] Background cover caching error:', err);
+  });
 
   // Start background monitoring scheduler
   await monitoringService.start();

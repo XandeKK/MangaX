@@ -261,7 +261,7 @@ export default function App() {
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-12 h-16 rounded-lg bg-neutral-950 overflow-hidden shrink-0 border border-neutral-800">
-                        <img src={proxiedImageUrl(m.cover_url)} alt={m.title} className="w-full h-full object-cover" />
+                        <img src={proxiedImageUrl(m.cover_url)} alt={m.title} loading="lazy" decoding="async" className="w-full h-full object-cover object-top" />
                       </div>
                       <div className="min-w-0">
                         <h3 className="text-sm font-semibold text-white truncate">{m.title}</h3>

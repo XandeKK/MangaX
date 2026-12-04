@@ -35,7 +35,8 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
           alt={manga.title}
           referrerPolicy="no-referrer"
           loading="lazy"
-          className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+          decoding="async"
+          className="w-full h-full object-cover object-top transform-gpu transition-transform duration-300 group-hover:scale-105"
           onError={(e) => {
             // High-grade styled fallback
             (e.target as HTMLElement).style.display = 'none';

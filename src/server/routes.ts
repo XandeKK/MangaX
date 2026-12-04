@@ -1,9 +1,16 @@
+import fs from 'node:fs';
 import { Router, Request, Response } from 'express';
 import { dbAll, dbGet, dbRun } from './db/database';
 import { getRegisteredSources, getSourceForUrl, testSourceHealth } from './sources';
 import { monitoringService } from './services/monitoring';
 import { BLOCKED_AD_DOMAINS, securityService } from './services/security';
 import { safeFetch } from './services/safe-http';
+import {
+  cacheExistingRemoteCovers,
+  deleteLocalCoverIfUnused,
+  ensureLocalCover,
+  resolveLocalCoverPath
+} from './services/cover-storage';
 
 export const apiRouter = Router();
 
@@ -257,6 +264,7 @@ apiRouter.post('/mangas', async (req: Request, res: Response) => {
     if (!mangaCover) {
       mangaCover = 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&auto=format&fit=crop&q=80';
     }
+    mangaCover = await ensureLocalCover(mangaCover);
 
     const normalizedChapters: any[] = [];
     const chapterUrlSet = new Set<string>();
@@ -325,7 +333,7 @@ apiRouter.post('/mangas', async (req: Request, res: Response) => {
 });
 
 // Update manga
-apiRouter.put('/mangas/:id', (req: Request, res: Response) => {
+apiRouter.put('/mangas/:id', async (req: Request, res: Response) => {
   try {
     const { title, description, coverUrl, type, status, author, artist, genres, altTitles } = req.body;
     const existing = dbGet<any>('SELECT * FROM mangas WHERE id = ?', [req.params.id]);
@@ -335,7 +343,10 @@ apiRouter.put('/mangas/:id', (req: Request, res: Response) => {
 
     const updatedTitle = (title && typeof title === 'string' && title.trim()) ? title.trim() : existing.title;
     const updatedDesc = description !== undefined ? description : (existing.description || '');
-    const updatedCover = coverUrl !== undefined ? coverUrl : existing.cover_url;
+    const rawUpdatedCover = coverUrl !== undefined ? String(coverUrl).trim() : existing.cover_url;
+    const updatedCover = rawUpdatedCover && rawUpdatedCover !== existing.cover_url
+      ? await ensureLocalCover(rawUpdatedCover)
+      : rawUpdatedCover;
     const updatedType = type || existing.type;
     const updatedStatus = status || existing.status;
     const updatedAuthor = author !== undefined ? author : (existing.author || '');
@@ -347,6 +358,13 @@ apiRouter.put('/mangas/:id', (req: Request, res: Response) => {
       `UPDATE mangas SET title = ?, description = ?, cover_url = ?, type = ?, status = ?, author = ?, artist = ?, genres_json = ?, alt_titles_json = ?, updated_at = ? WHERE id = ?`,
       [updatedTitle, updatedDesc, updatedCover, updatedType, updatedStatus, updatedAuthor, updatedArtist, updatedGenres, updatedAltTitles, Date.now(), req.params.id]
     );
+
+    if (existing.cover_url && existing.cover_url !== updatedCover) {
+      deleteLocalCoverIfUnused(existing.cover_url, localUrl =>
+        (dbGet<{ count: number }>('SELECT COUNT(*) AS count FROM mangas WHERE cover_url = ?', [localUrl])?.count || 0) > 0
+      );
+    }
+
     res.json({ success: true, manga: serializeManga(dbGet('SELECT * FROM mangas WHERE id = ?', [req.params.id])) });
   } catch (err: any) {
     console.error('Erro ao atualizar obra:', err);
@@ -357,7 +375,13 @@ apiRouter.put('/mangas/:id', (req: Request, res: Response) => {
 // Delete manga
 apiRouter.delete('/mangas/:id', (req: Request, res: Response) => {
   try {
+    const existing = dbGet<{ cover_url: string | null }>('SELECT cover_url FROM mangas WHERE id = ?', [req.params.id]);
     dbRun('DELETE FROM mangas WHERE id = ?', [req.params.id]);
+    if (existing?.cover_url) {
+      deleteLocalCoverIfUnused(existing.cover_url, localUrl =>
+        (dbGet<{ count: number }>('SELECT COUNT(*) AS count FROM mangas WHERE cover_url = ?', [localUrl])?.count || 0) > 0
+      );
+    }
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -617,6 +641,35 @@ apiRouter.get('/proxy/image', async (req: Request, res: Response) => {
     res.send(Buffer.from(response.body));
   } catch (err: any) {
     res.status(500).send('Proxy error: ' + err.message);
+  }
+});
+
+// Serve locally cached & resized manga covers from disk
+apiRouter.get('/covers/:filename', (req: Request, res: Response) => {
+  const filename = String(req.params.filename || '');
+  const filePath = resolveLocalCoverPath(filename);
+  if (!filePath) {
+    return res.status(400).send('Invalid cover filename');
+  }
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).send('Cover not found');
+  }
+  res.setHeader('Content-Type', 'image/webp');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(filePath);
+});
+
+// Sync any remaining remote covers in the database to resized local disk storage
+apiRouter.post('/covers/sync', async (_req: Request, res: Response) => {
+  try {
+    const result = await cacheExistingRemoteCovers(
+      () => dbAll<{ id: string; cover_url: string | null }>('SELECT id, cover_url FROM mangas'),
+      (id, localUrl) => dbRun('UPDATE mangas SET cover_url = ?, updated_at = ? WHERE id = ?', [localUrl, Date.now(), id])
+    );
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Falha ao sincronizar capas locais' });
   }
 });
 

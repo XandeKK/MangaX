@@ -285,6 +285,7 @@ export const MangaDetailModal: React.FC<MangaDetailModalProps> = ({
                 src={proxiedImageUrl(manga.cover_url)}
                 alt={manga.title}
                 referrerPolicy="no-referrer"
+                decoding="async"
                 className="w-full h-full object-cover object-top"
                 onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
               />
@@ -595,12 +596,13 @@ export const MangaDetailModal: React.FC<MangaDetailModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">URL da Capa</label>
+                <label className="block text-xs font-medium text-neutral-300 mb-1">URL da Capa (salva e redimensionada localmente)</label>
                 <input
-                  type="url"
+                  type="text"
                   value={editCover}
                   onChange={(e) => setEditCover(e.target.value)}
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white"
+                  placeholder="https://... ou /api/covers/..."
+                  className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500"
                 />
               </div>
 
