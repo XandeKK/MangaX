@@ -478,30 +478,34 @@ export const Reader: React.FC<ReaderProps> = ({
 
         {/* Rendering based on reading mode */}
         {readingMode === 'webtoon' ? (
-          /* Webtoon: Continuous vertical strip with scroll-snap support */
-          <div 
+          /* Webtoon: Continuous vertical strip with zero spacing between pages */
+          <div
             ref={scrollContainerRef}
-            className={`w-full h-full overflow-y-auto overflow-x-hidden flex flex-col items-center py-4 ${
-              scrollSnap ? 'snap-y-mandatory' : ''
+            className={`w-full h-full overflow-y-auto overflow-x-hidden flex flex-col items-center p-0 m-0 ${
+              scrollSnap ? 'snap-y snap-mandatory' : ''
             }`}
             onClick={(e) => e.stopPropagation()}
             onScroll={handleScroll}
           >
-            <div className="max-w-3xl w-full flex flex-col items-center space-y-0.5">
-              {pages.map((p, idx) => (
-                <div 
-                  key={idx} 
-                  className={`w-full flex justify-center bg-neutral-950 ${scrollSnap ? 'snap-start-always' : ''}`}
-                >
-                  <img
-                    src={proxiedImageUrl(p.url)}
-                    alt={`Página ${p.index}`}
-                    loading="lazy"
-                    className="w-full h-auto object-contain max-w-full pointer-events-none"
-                    onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
-                  />
-                </div>
-              ))}
+            <div className="max-w-3xl w-full flex flex-col items-center gap-0 m-0 p-0">
+              <div className="w-full flex flex-col items-center gap-0 m-0 p-0 leading-none">
+                {pages.map((p, idx) => (
+                  <div
+                    key={idx}
+                    className={`w-full flex justify-center items-center m-0 p-0 border-0 leading-none shrink-0 bg-neutral-950 ${
+                      scrollSnap ? 'snap-start snap-always' : ''
+                    }`}
+                  >
+                    <img
+                      src={proxiedImageUrl(p.url)}
+                      alt={`Página ${p.index}`}
+                      loading="lazy"
+                      className="block w-full h-auto max-w-full m-0 p-0 border-0 align-top pointer-events-none"
+                      onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
+                    />
+                  </div>
+                ))}
+              </div>
 
               {/* End of chapter box */}
               <div className="w-full py-12 px-6 flex flex-col items-center justify-center text-center bg-neutral-900 border border-neutral-800 rounded-2xl mt-8 mb-12">
