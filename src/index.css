@@ -1,10 +1,29 @@
 @import "tailwindcss";
 
 @layer base {
+  :root,
+  html {
+    color-scheme: dark;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
-  
+
+  select,
+  option,
+  optgroup {
+    background-color: #0a0a0a;
+    color: #f5f5f5;
+  }
+
+  option:checked,
+  option:hover,
+  option:focus {
+    background-color: #262626;
+    color: #fbbf24;
+  }
+
   .font-mono, code, pre, .tabular-nums {
     font-family: 'JetBrains Mono', monospace;
   }
