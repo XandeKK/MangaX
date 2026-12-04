@@ -1,4 +1,4 @@
-use crate::database::Database;
+use crate::database::{Database, UpsertChapterParams};
 use crate::models::{
     AddSourceInput, CheckLog, CoverSyncResult, CreateMangaInput, CreateMangaResponse,
     DiagnosticResponse, ListMangasFilter, Manga, MangaDetailResponse, MarkPreviousResponse,
@@ -17,7 +17,7 @@ use crate::services::security::{SecurityService, BLOCKED_AD_DOMAINS};
 use crate::services::sources::mangadex::MangaDexSource;
 use crate::services::sources::SourceRegistry;
 use crate::utils::{
-    normalize_http_url, normalize_input_url, now_millis, short_id, stable_url_hash,
+    canonical_chapter_key, normalize_http_url, normalize_input_url, now_millis, short_id,
 };
 use rusqlite::params;
 use serde::Serialize;
@@ -257,7 +257,7 @@ pub async fn create_manga(
     manga_cover = ensure_local_cover(&covers_dir, &state.security, Some(&manga_cover)).await;
 
     let mut normalized_chapters = Vec::new();
-    let mut chapter_url_set = HashSet::new();
+    let mut chapter_key_set = HashSet::new();
     for mut ch in extracted_chapters {
         let ch_url = normalize_http_url(&ch.url)?;
         if state.registry.get_source_for_url(&ch_url)?.id() != source_type {
@@ -265,7 +265,13 @@ pub async fn create_manga(
                 "The {source_name} adapter returned a chapter URL belonging to a different source."
             ));
         }
-        if chapter_url_set.insert(ch_url.clone()) {
+        let key = canonical_chapter_key(
+            Some(&source_type),
+            Some(&ch.id),
+            &ch_url,
+            ch.chapter_number,
+        );
+        if chapter_key_set.insert(key) {
             ch.url = ch_url;
             normalized_chapters.push(ch);
         }
@@ -327,27 +333,26 @@ pub async fn create_manga(
         )?;
 
         for ch in &normalized_chapters {
-            let ch_id = format!("ch-{}-{}", manga_id, stable_url_hash(&ch.url));
             let title = if ch.title.is_empty() {
                 &ch.chapter_number_text
             } else {
                 &ch.title
             };
-            tx.execute(
-                "INSERT OR IGNORE INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, volume, url, release_date, detected_at, is_read)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
-                params![
-                    ch_id,
-                    manga_id,
-                    source_id,
+            Database::upsert_chapter_in_tx(
+                tx,
+                &UpsertChapterParams {
+                    manga_id: &manga_id,
+                    source_id: &source_id,
+                    source_type: Some(&source_type),
+                    adapter_chapter_id: Some(&ch.id),
                     title,
-                    ch.chapter_number,
-                    ch.chapter_number_text,
-                    ch.volume,
-                    ch.url,
-                    ch.release_date,
-                    now
-                ],
+                    chapter_number: ch.chapter_number,
+                    chapter_number_text: &ch.chapter_number_text,
+                    volume: ch.volume.as_deref(),
+                    url: &ch.url,
+                    release_date: ch.release_date.as_deref(),
+                    detected_at: now,
+                },
             )?;
         }
 

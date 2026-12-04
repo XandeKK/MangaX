@@ -1,7 +1,7 @@
 use crate::models::{ChapterMetadata, ChapterPagesResult, MangaMetadata, PageImage};
 use crate::services::safe_http::{safe_fetch, SafeFetchOptions};
 use crate::services::sources::types::MangaSource;
-use crate::utils::clean_text;
+use crate::utils::{clean_text, format_canonical_chapter_number, strip_asura_rotating_hash};
 use async_trait::async_trait;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -62,13 +62,27 @@ fn manga_slug(url: &Url) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
+fn canonical_chapter_id(
+    slug: &str,
+    chapter_number: Option<f64>,
+    chapter_segment: &str,
+) -> String {
+    let base_slug = strip_asura_rotating_hash(slug);
+    let token = chapter_number
+        .map(format_canonical_chapter_number)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| chapter_segment.trim().to_ascii_lowercase());
+    format!("asura:{base_slug}:ch:{token}")
+}
+
 fn chapter_url(raw_value: &str, base_url: &str, expected_slug: Option<&str>) -> Option<String> {
     let resolved = exact_url(raw_value, base_url, &[SOURCE_HOST])?;
     let parsed = Url::parse(&resolved).ok()?;
     let caps = CHAPTER_PATH_RE.captures(parsed.path())?;
     let slug = caps.get(1)?.as_str();
     if let Some(expected) = expected_slug {
-        if !slug.eq_ignore_ascii_case(expected) {
+        if !strip_asura_rotating_hash(slug).eq_ignore_ascii_case(&strip_asura_rotating_hash(expected))
+        {
             return None;
         }
     }
@@ -433,15 +447,18 @@ impl AsuraScansSource {
             format!("Asura Scans did not return a /comics/{{slug}} page: {final_url}")
         })?;
 
-        let prefix = format!("/comics/{}/chapter/", slug.to_ascii_lowercase());
+        let expected_base_slug = strip_asura_rotating_hash(&slug);
         let link_sel = Selector::parse("a.group[href]").unwrap();
         let links: Vec<_> = doc
             .select(&link_sel)
             .filter(|el| {
                 let href = el.value().attr("href").unwrap_or("");
                 let text = clean_text(&el.text().collect::<String>());
-                href.to_ascii_lowercase().starts_with(&prefix)
-                    && text.to_ascii_lowercase().starts_with("chapter")
+                let Some(resolved) = chapter_url(href, final_url, Some(&expected_base_slug)) else {
+                    return false;
+                };
+                let _ = resolved;
+                text.to_ascii_lowercase().starts_with("chapter")
             })
             .collect();
 
@@ -456,14 +473,23 @@ impl AsuraScansSource {
 
         for (source_position, link) in links.into_iter().enumerate() {
             let href = link.value().attr("href").unwrap_or("");
-            let Some(resolved) = chapter_url(href, final_url, Some(&slug)) else {
+            let Some(resolved) = chapter_url(href, final_url, Some(&expected_base_slug)) else {
                 continue;
             };
-            if !seen.insert(resolved.clone()) {
+            let Some((link_slug, chapter_segment)) = chapter_path(&resolved) else {
+                continue;
+            };
+            let (visible_title, release_date) = get_chapter_text(link);
+            let chapter_number = parse_chapter_number(&visible_title).or_else(|| {
+                chapter_segment
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+            });
+            let stable_id = canonical_chapter_id(&link_slug, chapter_number, &chapter_segment);
+            if !seen.insert(stable_id.clone()) {
                 continue;
             }
-            let (visible_title, release_date) = get_chapter_text(link);
-            let chapter_number = parse_chapter_number(&visible_title);
             let aria_label = clean_text(link.value().attr("aria-label").unwrap_or(""));
             let title = if !visible_title.is_empty() {
                 visible_title
@@ -474,7 +500,7 @@ impl AsuraScansSource {
             };
 
             chapters.push(ChapterMetadata {
-                id: resolved.clone(),
+                id: stable_id,
                 manga_id: None,
                 source_id: None,
                 title: title.clone(),
@@ -735,10 +761,29 @@ mod tests {
             AsuraScansSource::parse_chapters_html(manga_url, &Html::parse_document(manga_html))
                 .unwrap();
         assert_eq!(chapters.len(), 4);
+        assert_eq!(chapters[1].id, "asura:the-novels-extra-remake:ch:177");
         assert_eq!(chapters[1].url, ch177_url);
         assert_eq!(chapters[1].title, "Chapter 177");
         assert_eq!(chapters[1].release_date.as_deref(), Some("last week"));
         assert_eq!(chapters[2].title, "Chapter 144 S4 Start");
+
+        // Rotating hash suffix + updated relative date must yield the exact same canonical ID
+        let rotated_url = "https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc";
+        let rotated_html = manga_html
+            .replace("ab39de10", "9f02a1cc")
+            .replace("last week", "2 weeks ago");
+        let rotated_chapters = AsuraScansSource::parse_chapters_html(
+            rotated_url,
+            &Html::parse_document(&rotated_html),
+        )
+        .unwrap();
+        assert_eq!(rotated_chapters.len(), 4);
+        assert_eq!(rotated_chapters[1].id, chapters[1].id);
+        assert_eq!(
+            rotated_chapters[1].url,
+            "https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc/chapter/177"
+        );
+        assert_eq!(rotated_chapters[1].release_date.as_deref(), Some("2 weeks ago"));
 
         let err = AsuraScansSource::parse_chapters_html(
             manga_url,

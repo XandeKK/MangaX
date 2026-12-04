@@ -2,8 +2,11 @@ use crate::models::{
     AdjacentChapter, Chapter, CheckLog, ListMangasFilter, Manga, NotificationItem,
     ReaderPreferences, Source,
 };
-use crate::utils::{now_millis, parse_json_string_array};
+use crate::utils::{
+    canonical_chapter_key, now_millis, parse_json_string_array, short_id, stable_url_hash,
+};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -14,6 +17,49 @@ const MIGRATION_003: &str = include_str!("../../migrations/003_manga_genres_alt_
 const MIGRATION_004: &str = include_str!("../../migrations/004_parser_test_columns.sql");
 const MIGRATION_005: &str = include_str!("../../migrations/005_nullable_chapter_number.sql");
 const MIGRATION_006: &str = include_str!("../../migrations/006_retire_parser_configs.sql");
+const MIGRATION_007: &str = include_str!("../../migrations/007_chapter_canonical_key.sql");
+
+#[derive(Debug, Clone)]
+pub struct UpsertChapterParams<'a> {
+    pub manga_id: &'a str,
+    pub source_id: &'a str,
+    pub source_type: Option<&'a str>,
+    pub adapter_chapter_id: Option<&'a str>,
+    pub title: &'a str,
+    pub chapter_number: Option<f64>,
+    pub chapter_number_text: &'a str,
+    pub volume: Option<&'a str>,
+    pub url: &'a str,
+    pub release_date: Option<&'a str>,
+    pub detected_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpsertChapterResult {
+    pub inserted: bool,
+    pub chapter_id: String,
+    pub canonical_key: String,
+}
+
+#[derive(Debug, Clone)]
+struct ChapterDedupRow {
+    id: String,
+    manga_id: String,
+    source_id: String,
+    source_type: Option<String>,
+    title: Option<String>,
+    chapter_number: Option<f64>,
+    chapter_number_text: String,
+    volume: Option<String>,
+    url: String,
+    release_date: Option<String>,
+    detected_at: i64,
+    is_read: i64,
+    read_at: Option<i64>,
+    last_page_read: i64,
+    total_pages: i64,
+    canonical_key: Option<String>,
+}
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -183,7 +229,342 @@ impl Database {
                 }
             }
         }
+
+        if current_version < 7 {
+            let tx = guard
+                .transaction()
+                .map_err(|e| format!("Migration 7 transaction failed: {e}"))?;
+            let has_canonical_col = {
+                let mut stmt = tx
+                    .prepare("PRAGMA table_info(chapters)")
+                    .map_err(|e| format!("Migration 7 schema check failed: {e}"))?;
+                let cols = stmt
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .map_err(|e| format!("Migration 7 schema query failed: {e}"))?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| format!("Migration 7 schema read failed: {e}"))?;
+                cols.iter().any(|c| c == "canonical_key")
+            };
+            if !has_canonical_col {
+                tx.execute_batch(MIGRATION_007)
+                    .map_err(|e| format!("Migration 7 failed: {e}"))?;
+            }
+            Self::backfill_and_deduplicate_chapters_tx(&tx)
+                .map_err(|e| format!("Migration 7 deduplication failed: {e}"))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (7, ?1)",
+                params![now_millis()],
+            )
+            .map_err(|e| format!("Recording migration 7 failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Commit migration 7 failed: {e}"))?;
+        }
         Ok(())
+    }
+
+    /// Upsert a scraped chapter using its stable canonical key scoped to `(manga_id, source_id)`.
+    ///
+    /// If an existing chapter matches, updates volatile metadata (`url`, `title`, `chapter_number_text`,
+    /// `release_date`, `volume`) in place while preserving user read progress (`is_read`, `read_at`,
+    /// `last_page_read`, `total_pages`) and original `detected_at`.
+    pub fn upsert_chapter_in_tx(
+        tx: &Transaction<'_>,
+        p: &UpsertChapterParams<'_>,
+    ) -> Result<UpsertChapterResult, rusqlite::Error> {
+        let mut canonical_key = canonical_chapter_key(
+            p.source_type,
+            p.adapter_chapter_id,
+            p.url,
+            p.chapter_number,
+        );
+        if canonical_key.is_empty() {
+            canonical_key = p.url.trim().to_ascii_lowercase();
+        }
+
+        let existing_id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM chapters
+                 WHERE manga_id = ?1 AND source_id = ?2 AND canonical_key = ?3",
+                params![p.manga_id, p.source_id, canonical_key],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some(chapter_id) = existing_id {
+            tx.execute(
+                "UPDATE chapters
+                 SET title = ?1,
+                     chapter_number = COALESCE(?2, chapter_number),
+                     chapter_number_text = ?3,
+                     volume = COALESCE(?4, volume),
+                     url = ?5,
+                     release_date = COALESCE(?6, release_date)
+                 WHERE id = ?7",
+                params![
+                    p.title,
+                    p.chapter_number,
+                    p.chapter_number_text,
+                    p.volume,
+                    p.url,
+                    p.release_date,
+                    chapter_id,
+                ],
+            )?;
+            return Ok(UpsertChapterResult {
+                inserted: false,
+                chapter_id,
+                canonical_key,
+            });
+        }
+
+        let candidate_id = format!(
+            "ch-{}-{}",
+            p.manga_id,
+            stable_url_hash(&format!("{}:{}", p.source_id, canonical_key))
+        );
+        let id_taken: bool = tx
+            .query_row(
+                "SELECT 1 FROM chapters WHERE id = ?1",
+                params![candidate_id],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        let chapter_id = if id_taken {
+            short_id(&format!("ch-{}", p.manga_id))
+        } else {
+            candidate_id
+        };
+
+        tx.execute(
+            "INSERT INTO chapters (
+                id, manga_id, source_id, title, chapter_number, chapter_number_text,
+                volume, url, release_date, detected_at, is_read, canonical_key
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11)
+             ON CONFLICT(manga_id, source_id, canonical_key) DO UPDATE SET
+                title = excluded.title,
+                chapter_number = COALESCE(excluded.chapter_number, chapters.chapter_number),
+                chapter_number_text = excluded.chapter_number_text,
+                volume = COALESCE(excluded.volume, chapters.volume),
+                url = excluded.url,
+                release_date = COALESCE(excluded.release_date, chapters.release_date)",
+            params![
+                chapter_id,
+                p.manga_id,
+                p.source_id,
+                p.title,
+                p.chapter_number,
+                p.chapter_number_text,
+                p.volume,
+                p.url,
+                p.release_date,
+                p.detected_at,
+                canonical_key,
+            ],
+        )?;
+
+        Ok(UpsertChapterResult {
+            inserted: true,
+            chapter_id,
+            canonical_key,
+        })
+    }
+
+    /// Safely backfill `canonical_key` and deduplicate existing chapter rows in a single transaction,
+    /// preserving `is_read`, `read_at`, and furthest reading progress whenever any duplicate was read.
+    pub fn deduplicate_existing_chapters(&self) -> Result<usize, String> {
+        self.with_transaction(Self::backfill_and_deduplicate_chapters_tx)
+    }
+
+    fn backfill_and_deduplicate_chapters_tx(
+        tx: &Transaction<'_>,
+    ) -> Result<usize, rusqlite::Error> {
+        let rows: Vec<ChapterDedupRow> = {
+            let mut stmt = tx.prepare(
+                "SELECT c.id, c.manga_id, c.source_id, s.source_type,
+                        c.title, c.chapter_number, c.chapter_number_text, c.volume,
+                        c.url, c.release_date, c.detected_at,
+                        COALESCE(c.is_read, 0), c.read_at,
+                        COALESCE(c.last_page_read, 1), COALESCE(c.total_pages, 0),
+                        c.canonical_key
+                 FROM chapters c
+                 LEFT JOIN sources s ON s.id = c.source_id",
+            )?;
+            let mapped = stmt
+                .query_map([], |row| {
+                    Ok(ChapterDedupRow {
+                        id: row.get(0)?,
+                        manga_id: row.get(1)?,
+                        source_id: row.get(2)?,
+                        source_type: row.get(3)?,
+                        title: row.get(4)?,
+                        chapter_number: row.get(5)?,
+                        chapter_number_text: row.get(6)?,
+                        volume: row.get(7)?,
+                        url: row.get(8)?,
+                        release_date: row.get(9)?,
+                        detected_at: row.get(10)?,
+                        is_read: row.get(11)?,
+                        read_at: row.get(12)?,
+                        last_page_read: row.get(13)?,
+                        total_pages: row.get(14)?,
+                        canonical_key: row.get(15)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            mapped
+        };
+
+        let mut groups: HashMap<(String, String, String), Vec<ChapterDedupRow>> = HashMap::new();
+        for row in rows {
+            let mut key = canonical_chapter_key(
+                row.source_type.as_deref(),
+                None,
+                &row.url,
+                row.chapter_number,
+            );
+            if key.is_empty() {
+                key = row.id.clone();
+            }
+            groups
+                .entry((row.manga_id.clone(), row.source_id.clone(), key))
+                .or_default()
+                .push(row);
+        }
+
+        let mut removed_count = 0usize;
+        let mut affected_mangas: HashSet<String> = HashSet::new();
+
+        for ((manga_id, _source_id, key), mut group) in groups {
+            if group.len() == 1 {
+                let only = &group[0];
+                if only.canonical_key.as_deref() != Some(key.as_str()) {
+                    tx.execute(
+                        "UPDATE chapters SET canonical_key = ?1 WHERE id = ?2",
+                        params![key, only.id],
+                    )?;
+                }
+                continue;
+            }
+
+            // Pick the freshest scraped row as survivor for URL/title/release_date metadata.
+            group.sort_by(|a, b| {
+                b.detected_at
+                    .cmp(&a.detected_at)
+                    .then_with(|| b.is_read.cmp(&a.is_read))
+                    .then_with(|| b.read_at.unwrap_or(0).cmp(&a.read_at.unwrap_or(0)))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+
+            let survivor = group[0].clone();
+            let merged_is_read: i64 = if group.iter().any(|r| r.is_read != 0) { 1 } else { 0 };
+            let merged_read_at: Option<i64> = group.iter().filter_map(|r| r.read_at).max();
+            let merged_last_page: i64 = group
+                .iter()
+                .map(|r| r.last_page_read)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            let merged_total_pages: i64 = group
+                .iter()
+                .map(|r| r.total_pages)
+                .max()
+                .unwrap_or(0)
+                .max(0);
+            let merged_detected_at: i64 = group
+                .iter()
+                .map(|r| r.detected_at)
+                .min()
+                .unwrap_or(survivor.detected_at);
+            let merged_chapter_number: Option<f64> = survivor
+                .chapter_number
+                .or_else(|| group.iter().filter_map(|r| r.chapter_number).next());
+            let merged_volume: Option<String> = survivor
+                .volume
+                .clone()
+                .or_else(|| group.iter().filter_map(|r| r.volume.clone()).next());
+            let merged_release_date: Option<String> = survivor
+                .release_date
+                .clone()
+                .or_else(|| group.iter().filter_map(|r| r.release_date.clone()).next());
+
+            for dup in group.iter().skip(1) {
+                tx.execute(
+                    "UPDATE mangas SET last_read_chapter_id = ?1 WHERE last_read_chapter_id = ?2",
+                    params![survivor.id, dup.id],
+                )?;
+                tx.execute(
+                    "UPDATE notifications SET chapter_id = ?1 WHERE chapter_id = ?2",
+                    params![survivor.id, dup.id],
+                )?;
+                tx.execute("DELETE FROM chapters WHERE id = ?1", params![dup.id])?;
+                removed_count += 1;
+            }
+
+            tx.execute(
+                "UPDATE chapters
+                 SET title = ?1,
+                     chapter_number = ?2,
+                     chapter_number_text = ?3,
+                     volume = ?4,
+                     url = ?5,
+                     release_date = ?6,
+                     detected_at = ?7,
+                     is_read = ?8,
+                     read_at = ?9,
+                     last_page_read = ?10,
+                     total_pages = ?11,
+                     canonical_key = ?12
+                 WHERE id = ?13",
+                params![
+                    survivor.title,
+                    merged_chapter_number,
+                    survivor.chapter_number_text,
+                    merged_volume,
+                    survivor.url,
+                    merged_release_date,
+                    merged_detected_at,
+                    merged_is_read,
+                    merged_read_at,
+                    merged_last_page,
+                    merged_total_pages,
+                    key,
+                    survivor.id,
+                ],
+            )?;
+
+            affected_mangas.insert(manga_id);
+        }
+
+        for manga_id in &affected_mangas {
+            // Collapse duplicate notifications now pointing at the same surviving chapter_id.
+            tx.execute(
+                "DELETE FROM notifications
+                 WHERE manga_id = ?1
+                   AND rowid NOT IN (
+                       SELECT MIN(rowid)
+                       FROM notifications
+                       WHERE manga_id = ?1
+                       GROUP BY manga_id, chapter_id
+                   )",
+                params![manga_id],
+            )?;
+            tx.execute(
+                "UPDATE mangas
+                 SET unread_count = (
+                     SELECT COUNT(*) FROM chapters WHERE manga_id = ?1 AND is_read = 0
+                 )
+                 WHERE id = ?1",
+                params![manga_id],
+            )?;
+        }
+
+        tx.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_chapters_unique_canonical
+             ON chapters(manga_id, source_id, canonical_key);",
+        )?;
+
+        Ok(removed_count)
     }
 
     fn seed_initial_data(&self) -> Result<(), String> {
@@ -296,9 +677,10 @@ impl Database {
             ];
             for (cid, num, title, url, is_read) in sl_chapters {
                 let read_at = if is_read == 1 { Some(now - 3_600_000) } else { None };
+                let ckey = canonical_chapter_key(Some("mangadex"), None, url, Some(num));
                 tx.execute(
-                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at)
-                     VALUES (?1, 'solo-leveling-seed', 'src-solo-leveling-seed', ?2, ?3, ?4, ?5, '2024-01-10', ?6, ?7, ?8)",
+                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, canonical_key)
+                     VALUES (?1, 'solo-leveling-seed', 'src-solo-leveling-seed', ?2, ?3, ?4, ?5, '2024-01-10', ?6, ?7, ?8, ?9)",
                     params![
                         cid,
                         title,
@@ -307,7 +689,8 @@ impl Database {
                         url,
                         now - 86_400_000 * (5 - num as i64),
                         is_read,
-                        read_at
+                        read_at,
+                        ckey
                     ],
                 )?;
             }
@@ -318,16 +701,18 @@ impl Database {
                 ("fr-ch-03", 3.0_f64, "Capítulo 3: Flores Lunares Azuis", "https://mangadex.org/chapter/sample-fr-3"),
             ];
             for (cid, num, title, url) in fr_chapters {
+                let ckey = canonical_chapter_key(Some("mangadex"), None, url, Some(num));
                 tx.execute(
-                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at)
-                     VALUES (?1, 'frieren-seed', 'src-frieren-seed', ?2, ?3, ?4, ?5, '2024-02-15', ?6, 0, NULL)",
+                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, canonical_key)
+                     VALUES (?1, 'frieren-seed', 'src-frieren-seed', ?2, ?3, ?4, ?5, '2024-02-15', ?6, 0, NULL, ?7)",
                     params![
                         cid,
                         title,
                         num,
                         format!("Capítulo {}", num as i64),
                         url,
-                        now - 86_400_000 * (4 - num as i64)
+                        now - 86_400_000 * (4 - num as i64),
+                        ckey
                     ],
                 )?;
             }
@@ -694,7 +1079,7 @@ mod tests {
         let versions: i64 = db
             .with_conn(|c| c.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0)))
             .unwrap();
-        assert_eq!(versions, 6);
+        assert_eq!(versions, 7);
 
         let parsers_table: i64 = db
             .with_conn(|c| {
@@ -714,5 +1099,206 @@ mod tests {
         drop(db);
         let db2 = Database::open(dir.path().to_path_buf()).unwrap();
         assert_eq!(db2.list_mangas(&ListMangasFilter::default()).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn upsert_updates_rotated_asura_chapter_in_place_without_duplicates() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        let now = now_millis();
+
+        db.with_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO mangas (id, title, main_url, created_at, updated_at)
+                 VALUES ('asura-m1', 'The Novel’s Extra', 'https://asurascans.com/comics/the-novels-extra-remake-ab39de10', ?1, ?1)",
+                params![now],
+            )?;
+            tx.execute(
+                "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, created_at)
+                 VALUES ('src-asura-m1', 'asura-m1', 'asura-scans', 'Asura Scans', 'https://asurascans.com/comics/the-novels-extra-remake-ab39de10', 1, ?1)",
+                params![now],
+            )?;
+
+            let first = Database::upsert_chapter_in_tx(
+                tx,
+                &UpsertChapterParams {
+                    manga_id: "asura-m1",
+                    source_id: "src-asura-m1",
+                    source_type: Some("asura-scans"),
+                    adapter_chapter_id: Some("asura:the-novels-extra-remake:ch:177"),
+                    title: "Chapter 177",
+                    chapter_number: Some(177.0),
+                    chapter_number_text: "Chapter 177",
+                    volume: None,
+                    url: "https://asurascans.com/comics/the-novels-extra-remake-ab39de10/chapter/177",
+                    release_date: Some("3 hours ago"),
+                    detected_at: now - 10_000,
+                },
+            )?;
+            assert!(first.inserted);
+            assert_eq!(first.canonical_key, "asura:ch:177");
+
+            // Mark chapter as read by user
+            tx.execute(
+                "UPDATE chapters SET is_read = 1, read_at = ?1, last_page_read = 14 WHERE id = ?2",
+                params![now - 5_000, first.chapter_id],
+            )?;
+
+            // Re-scrape after Asura rotates its 8-hex suffix and relative date changes
+            let second = Database::upsert_chapter_in_tx(
+                tx,
+                &UpsertChapterParams {
+                    manga_id: "asura-m1",
+                    source_id: "src-asura-m1",
+                    source_type: Some("asura-scans"),
+                    adapter_chapter_id: Some("asura:the-novels-extra-remake:ch:177"),
+                    title: "Chapter 177",
+                    chapter_number: Some(177.0),
+                    chapter_number_text: "Chapter 177",
+                    volume: None,
+                    url: "https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc/chapter/177",
+                    release_date: Some("6 days ago"),
+                    detected_at: now,
+                },
+            )?;
+            assert!(!second.inserted);
+            assert_eq!(second.chapter_id, first.chapter_id);
+            Ok(())
+        })
+        .unwrap();
+
+        let chapters = db.get_chapters_for_manga("asura-m1").unwrap();
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(
+            chapters[0].url,
+            "https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc/chapter/177"
+        );
+        assert_eq!(chapters[0].release_date.as_deref(), Some("6 days ago"));
+        assert_eq!(chapters[0].is_read, 1);
+        assert_eq!(chapters[0].read_at, Some(now - 5_000));
+        assert_eq!(chapters[0].last_page_read, 14);
+
+        // Storage-level unique constraint blocks raw duplicate inserts with same canonical_key
+        let raw_dup = db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, detected_at, is_read, canonical_key)
+                 VALUES ('raw-dup-id', 'asura-m1', 'src-asura-m1', 'Chapter 177', 177.0, 'Chapter 177', 'https://asurascans.com/comics/the-novels-extra-remake-deadbeef/chapter/177', ?1, 0, 'asura:ch:177')",
+                params![now],
+            )
+        });
+        assert!(raw_dup.is_err());
+    }
+
+    #[test]
+    fn deduplicates_existing_asura_chapters_preserving_read_status() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("manga_x.sqlite");
+        let now = now_millis();
+
+        // Build a pre-Migration-7 (v6) database containing duplicate Asura chapters
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
+            )
+            .unwrap();
+            for (v, sql) in [
+                (1, MIGRATION_001),
+                (2, MIGRATION_002),
+                (3, MIGRATION_003),
+                (4, MIGRATION_004),
+                (5, MIGRATION_005),
+                (6, MIGRATION_006),
+            ] {
+                conn.execute_batch(sql).unwrap();
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    params![v, now],
+                )
+                .unwrap();
+            }
+
+            conn.execute(
+                "INSERT INTO mangas (id, title, main_url, last_read_chapter_id, unread_count, created_at, updated_at)
+                 VALUES ('m-asura', 'The Novel’s Extra', 'https://asurascans.com/comics/the-novels-extra-remake-ab39de10', 'dup-read', 3, ?1, ?1)",
+                params![now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, created_at)
+                 VALUES ('src-asura', 'm-asura', 'asura-scans', 'Asura Scans', 'https://asurascans.com/comics/the-novels-extra-remake-ab39de10', 1, ?1)",
+                params![now],
+            )
+            .unwrap();
+
+            // 3 duplicate rows for Chapter 177 with rotated hashes & different relative dates
+            conn.execute(
+                "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, last_page_read, total_pages)
+                 VALUES ('dup-old', 'm-asura', 'src-asura', 'Chapter 177', 177.0, 'Chapter 177',
+                         'https://asurascans.com/comics/the-novels-extra-remake-1111aaaa/chapter/177', '3 hours ago', ?1, 0, NULL, 1, 17)",
+                params![now - 300_000],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, last_page_read, total_pages)
+                 VALUES ('dup-read', 'm-asura', 'src-asura', 'Chapter 177', 177.0, 'Chapter 177',
+                         'https://asurascans.com/comics/the-novels-extra-remake-ab39de10/chapter/177', '6 days ago', ?1, 1, ?2, 12, 17)",
+                params![now - 200_000, now - 150_000],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, last_page_read, total_pages)
+                 VALUES ('dup-newest', 'm-asura', 'src-asura', 'Chapter 177', 177.0, 'Chapter 177',
+                         'https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc/chapter/177', 'last week', ?1, 0, NULL, 1, 0)",
+                params![now - 10_000],
+            )
+            .unwrap();
+            // Plus 1 distinct unread chapter 178
+            conn.execute(
+                "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read)
+                 VALUES ('ch-178', 'm-asura', 'src-asura', 'Chapter 178', 178.0, 'Chapter 178',
+                         'https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc/chapter/178', '3 hours ago', ?1, 0)",
+                params![now - 5_000],
+            )
+            .unwrap();
+
+            // Duplicate notifications for the duplicate rows
+            conn.execute(
+                "INSERT INTO notifications (id, manga_id, chapter_id, title, chapter_number_text, source_name, detected_at, is_read)
+                 VALUES ('n1', 'm-asura', 'dup-old', 'The Novel’s Extra', 'Chapter 177', 'Asura Scans', ?1, 0),
+                        ('n2', 'm-asura', 'dup-newest', 'The Novel’s Extra', 'Chapter 177', 'Asura Scans', ?2, 0)",
+                params![now - 300_000, now - 10_000],
+            )
+            .unwrap();
+        }
+
+        // Opening Database automatically runs Migration 7 deduplication
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        let chapters = db.get_chapters_for_manga("m-asura").unwrap();
+        assert_eq!(chapters.len(), 2);
+
+        let ch177 = chapters.iter().find(|c| c.chapter_number == Some(177.0)).unwrap();
+        assert_eq!(ch177.id, "dup-newest");
+        assert_eq!(ch177.is_read, 1);
+        assert_eq!(ch177.read_at, Some(now - 150_000));
+        assert_eq!(ch177.last_page_read, 12);
+        assert_eq!(ch177.total_pages, 17);
+        assert_eq!(ch177.detected_at, now - 300_000);
+        assert_eq!(
+            ch177.url,
+            "https://asurascans.com/comics/the-novels-extra-remake-9f02a1cc/chapter/177"
+        );
+        assert_eq!(ch177.release_date.as_deref(), Some("last week"));
+
+        // Manga metadata repointed and unread_count recalculated (only ch 178 is unread)
+        let manga = db.get_manga_by_id("m-asura").unwrap().unwrap();
+        assert_eq!(manga.last_read_chapter_id.as_deref(), Some("dup-newest"));
+        assert_eq!(manga.unread_count, 1);
+
+        // Duplicate notifications collapsed to 1
+        let notifs = db.list_notifications().unwrap();
+        assert_eq!(notifs.len(), 1);
+        assert_eq!(notifs[0].chapter_id, "dup-newest");
     }
 }

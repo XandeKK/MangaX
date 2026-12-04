@@ -1,10 +1,9 @@
-use crate::database::Database;
+use crate::database::{Database, UpsertChapterParams};
 use crate::models::{MonitorRunResult, MonitoringStatus};
 use crate::services::sources::SourceRegistry;
-use crate::utils::{normalize_chapter_url_identity, now_millis, short_id, stable_url_hash};
+use crate::utils::{now_millis, short_id};
 use futures::stream::{self, StreamExt};
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
@@ -23,6 +22,7 @@ pub struct MonitorConfig {
 struct ActiveSourceRow {
     id: String,
     manga_id: String,
+    source_type: String,
     name: String,
     url: String,
     manga_title: String,
@@ -358,16 +358,17 @@ impl MonitoringService {
                 Ok(ActiveSourceRow {
                     id: row.get(0)?,
                     manga_id: row.get(1)?,
-                    name: row.get(2)?,
-                    url: row.get(3)?,
-                    manga_title: row.get(4)?,
-                    last_known_chapter_number: row.get(5)?,
+                    source_type: row.get(2)?,
+                    name: row.get(3)?,
+                    url: row.get(4)?,
+                    manga_title: row.get(5)?,
+                    last_known_chapter_number: row.get(6)?,
                 })
             };
 
             if let Some(manga_id) = target_manga_id {
                 let mut stmt = conn.prepare(
-                    "SELECT s.id, s.manga_id, s.name, s.url, m.title, m.last_known_chapter_number
+                    "SELECT s.id, s.manga_id, s.source_type, s.name, s.url, m.title, m.last_known_chapter_number
                      FROM sources s JOIN mangas m ON s.manga_id = m.id
                      WHERE s.is_active = 1 AND NOT (s.source_type = 'custom' AND s.url LIKE 'custom://%')
                        AND s.manga_id = ?1",
@@ -378,7 +379,7 @@ impl MonitoringService {
                 Ok(rows)
             } else {
                 let mut stmt = conn.prepare(
-                    "SELECT s.id, s.manga_id, s.name, s.url, m.title, m.last_known_chapter_number
+                    "SELECT s.id, s.manga_id, s.source_type, s.name, s.url, m.title, m.last_known_chapter_number
                      FROM sources s JOIN mangas m ON s.manga_id = m.id
                      WHERE s.is_active = 1 AND NOT (s.source_type = 'custom' AND s.url LIKE 'custom://%')",
                 )?;
@@ -402,20 +403,6 @@ impl MonitoringService {
         }
 
         let total_found = chapters.len();
-        let existing_urls: Vec<String> = self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare("SELECT url FROM chapters WHERE manga_id = ?1")?;
-            let rows = stmt
-                .query_map(params![source.manga_id], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(rows)
-        })?;
-
-        let mut existing_url_set: HashSet<String> = existing_urls
-            .iter()
-            .map(|u| normalize_chapter_url_identity(u))
-            .filter(|u| !u.is_empty())
-            .collect();
-
         let mut new_count = 0usize;
         let mut max_found_number = source.last_known_chapter_number.unwrap_or(0.0);
         let now = now_millis();
@@ -427,33 +414,34 @@ impl MonitoringService {
                         max_found_number = num;
                     }
                 }
-                let normalized_url = normalize_chapter_url_identity(&chapter.url);
-                if !normalized_url.is_empty() && existing_url_set.insert(normalized_url.clone()) {
-                    new_count += 1;
-                    let chapter_id =
-                        format!("ch-{}-{}", source.manga_id, stable_url_hash(&normalized_url));
-                    let title = if chapter.title.is_empty() {
-                        &chapter.chapter_number_text
-                    } else {
-                        &chapter.title
-                    };
+                if chapter.url.trim().is_empty() {
+                    continue;
+                }
+                let title = if chapter.title.is_empty() {
+                    &chapter.chapter_number_text
+                } else {
+                    &chapter.title
+                };
 
-                    tx.execute(
-                        "INSERT OR IGNORE INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, volume, url, release_date, detected_at, is_read)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
-                        params![
-                            chapter_id,
-                            source.manga_id,
-                            source.id,
-                            title,
-                            chapter.chapter_number,
-                            chapter.chapter_number_text,
-                            chapter.volume,
-                            chapter.url,
-                            chapter.release_date,
-                            now
-                        ],
-                    )?;
+                let outcome = Database::upsert_chapter_in_tx(
+                    tx,
+                    &UpsertChapterParams {
+                        manga_id: &source.manga_id,
+                        source_id: &source.id,
+                        source_type: Some(&source.source_type),
+                        adapter_chapter_id: Some(&chapter.id),
+                        title,
+                        chapter_number: chapter.chapter_number,
+                        chapter_number_text: &chapter.chapter_number_text,
+                        volume: chapter.volume.as_deref(),
+                        url: &chapter.url,
+                        release_date: chapter.release_date.as_deref(),
+                        detected_at: now,
+                    },
+                )?;
+
+                if outcome.inserted {
+                    new_count += 1;
 
                     if notifications_enabled {
                         tx.execute(
@@ -462,7 +450,7 @@ impl MonitoringService {
                             params![
                                 short_id("notif"),
                                 source.manga_id,
-                                chapter_id,
+                                outcome.chapter_id,
                                 source.manga_title,
                                 chapter.chapter_number_text,
                                 source.name,
