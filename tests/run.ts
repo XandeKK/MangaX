@@ -11,6 +11,7 @@ try {
   await import('./mangadex_adapter.test');
   await import('./demonic_scans_adapter.test');
   await import('./asura_scans_adapter.test');
+  await import('./arena_scans_adapter.test');
   await import('./suite.test');
   await import('./reader_features.test');
 } finally {

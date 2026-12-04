@@ -172,3 +172,9 @@ Local fixture coverage is in `tests/demonic_scans_adapter.test.ts`; run it with 
 `src/server/sources/custom/asura-scans.ts` handles the exact `asurascans.com` host. Manga metadata comes from the page's `ComicSeries` JSON-LD and visible status/type values. The adapter reads chapter rows from the manga page's `.group` chapter links and verifies them against the displayed chapter count; the supplied page returned all 178 chapter links in its HTML.
 
 Reader pages use `img[data-page-index]` and are hosted at `cdn.asurascans.com/asura-images/chapters/`. The zero-based page index establishes reading order; image filenames are hashes. The adapter only accepts page paths for the current chapter and exact verified CDN host. Fixture coverage is in `tests/asura_scans_adapter.test.ts` and runs with `npm test`.
+
+## Built-in Arena Scans adapter
+
+`src/server/sources/custom/arena-scans.ts` handles the exact `arenascan.com` host. Manga metadata comes from `h1.entry-title`, `.thumb img`, `.entry-content[itemprop="description"]`, `.imptdt` stat entries, `.alternative`, and `.mgen a` genre tags. The adapter reads chapter rows from `#chapterlist li`, preserving both `-chapter-{n}` and `-{n}` URL formats as well as decimal and special chapters.
+
+Reader pages are parsed from the page's `ts_reader.run(...)` JSON configuration (with fallback to `#readerarea img` and `#readerarea noscript`), validating page image URLs against the exact `cdn.arenascan.com` and `arenascan.com` hosts and extracting `prevUrl`/`nextUrl` navigation links. Fixture coverage is in `tests/arena_scans_adapter.test.ts` and runs with `npm test`.
