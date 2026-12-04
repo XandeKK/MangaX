@@ -13,7 +13,8 @@ import { DiagnosticView } from './components/DiagnosticView';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { SourceManagementView } from './components/SourceManagementView';
-import { api, proxiedImageUrl } from './services/api';
+import { listen } from '@tauri-apps/api/event';
+import { api, isDesktopApp, proxiedImageUrl } from './services/api';
 import { Manga, NotificationItem } from './types';
 
 export default function App() {
@@ -73,8 +74,22 @@ export default function App() {
   useEffect(() => {
     loadNotifications();
     const interval = setInterval(loadNotifications, 15000);
-    return () => clearInterval(interval);
-  }, [loadNotifications]);
+    let unlisten: (() => void) | undefined;
+    if (isDesktopApp()) {
+      listen('notifications-updated', () => {
+        void loadNotifications();
+        void loadMangas();
+      })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      clearInterval(interval);
+      if (unlisten) unlisten();
+    };
+  }, [loadNotifications, loadMangas]);
 
   // Global key listener for shortcuts modal (?)
   useEffect(() => {

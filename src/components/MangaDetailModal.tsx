@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { 
   X, BookOpen, Check, CheckCheck, RefreshCw, Trash2, Edit3, Plus, 
-  ExternalLink, Sliders, Shield, AlertTriangle, Layers, Eye, EyeOff, Loader2 
+  ExternalLink, Sliders, Shield, AlertTriangle, Layers, Eye, EyeOff, Loader2, FolderOpen 
 } from 'lucide-react';
-import { api, proxiedImageUrl } from '../services/api';
+import { api, pickLocalCoverImage, proxiedImageUrl } from '../services/api';
 import { Manga, Source, Chapter, ReaderPreferences, ReadingMode, ReadingDirection, NightFilter } from '../types';
 
 interface MangaDetailModalProps {
@@ -189,6 +189,16 @@ export const MangaDetailModal: React.FC<MangaDetailModalProps> = ({
       setEditError(err.message || 'Erro ao salvar alterações da obra.');
     } finally {
       setIsSavingEdit(false);
+    }
+  };
+
+  const handlePickLocalCover = async () => {
+    setEditError(null);
+    try {
+      const localCover = await pickLocalCoverImage();
+      if (localCover) setEditCover(localCover);
+    } catch (err: any) {
+      setEditError(err.message || 'Falha ao importar imagem de capa local.');
     }
   };
 
@@ -597,13 +607,24 @@ export const MangaDetailModal: React.FC<MangaDetailModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1">URL da Capa (salva e redimensionada localmente)</label>
-                <input
-                  type="text"
-                  value={editCover}
-                  onChange={(e) => setEditCover(e.target.value)}
-                  placeholder="https://... ou /api/covers/..."
-                  className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editCover}
+                    onChange={(e) => setEditCover(e.target.value)}
+                    placeholder="https://... ou /api/covers/..."
+                    className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white placeholder-neutral-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handlePickLocalCover}
+                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-neutral-200 bg-neutral-800 hover:bg-neutral-700 rounded-lg border border-neutral-700 transition-colors shrink-0"
+                    title="Selecionar imagem local"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Arquivo</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

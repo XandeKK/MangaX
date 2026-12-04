@@ -1,81 +1,60 @@
-# MangaX — Manga Tracker & Reader
+# MangaX Desktop — Tauri 2 + Rust + React
 
-MangaX is a self-hosted manga, manhwa, manhua, and webtoon library with chapter tracking and an integrated reader. Add titles from a supported website or enter details manually, track unread chapters, and save reading progress locally.
+Native desktop manga, manhwa, manhua, and webtoon library manager, release monitor, and integrated ad-protected reader powered by **Tauri 2**, **Rust**, **SQLite (`rusqlite`)**, and **React + TypeScript**.
 
-The application uses a React and TypeScript frontend, an Express backend, and a local SQLite database.
+## Architecture
 
-## Features
+- **Desktop Shell & Backend (`src-tauri/`)**:
+  - Pure Rust backend via Tauri 2 IPC commands (`invoke()`) — no Node.js or Express runtime required.
+  - Native SQLite database (`rusqlite` with bundled SQLite, WAL mode, foreign keys, and versioned SQL migrations in `src-tauri/migrations/`).
+  - Automatic migration of existing legacy `./data/manga_x.sqlite` and `./data/covers/` into the OS application data directory on first launch without deleting or overwriting user data.
+  - Custom asynchronous URI protocol (`mangax://`) serving locally cached 600×800 WebP covers (`/covers/{file}`) and ad-protected remote reader images (`/proxy?url=...`).
+  - Background Tokio release monitoring service with configurable interval, concurrency, real-time WebView events, native OS notifications, and system tray integration.
+- **Frontend (`src/`)**:
+  - React 19 + TypeScript + Tailwind CSS v4.
+  - Communicates exclusively with Rust via `@tauri-apps/api/core`, `@tauri-apps/api/event`, `@tauri-apps/api/window`, `@tauri-apps/plugin-dialog`, and `@tauri-apps/plugin-opener`.
+- **Reviewed Rust Source Adapters (`src-tauri/src/services/sources/`)**:
+  - `SampleMangaSource` (`frank.local`)
+  - `MangaDexSource` (`mangadex.org` + official API search)
+  - `DemonicScansSource` (`demonicscans.org`)
+  - `AsuraScansSource` (`asurascans.com`)
+  - `ArenaScansSource` (`arenascan.com`)
 
-- Organize a personal library with search, filters, and reading status.
-- Track chapters and receive in-app notifications when monitoring finds new releases.
-- Read chapters in single-page, double-page, book, or vertical scroll modes.
-- Save chapter progress and reader preferences per title.
-- Add a manga from a supported URL; MangaX selects its reviewed TypeScript adapter by domain.
-- Browse adapter availability and diagnose source and reader health.
+## Prerequisites
 
-Only explicitly registered TypeScript adapters can fetch website content. MangaDex uses its structured API adapter. Unsupported websites receive a clear unsupported-source error; there is no generic scraping fallback.
+- **Node.js** 20+
+- **Rust** 1.77+ (`rustup`)
+- Platform build dependencies required by [Tauri 2](https://v2.tauri.app/start/prerequisites/) (WebView2 on Windows, Xcode Command Line Tools on macOS, WebKitGTK 4.1 + GTK 3 + libayatana-appindicator3 on Linux).
 
-## Requirements and setup
-
-- Node.js 20 or newer
-- npm
+## Development
 
 ```bash
-git clone <repository-url>
-cd mangax
 npm install
-npm run dev
+npm run tauri dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The server creates `data/manga_x.sqlite` on first startup and seeds a sample library if the database is empty.
-
-For production:
+## Testing & Verification
 
 ```bash
+# Run Rust unit, database migration, security, cover storage, and source adapter fixture tests
+npm test
+
+# Type-check frontend TypeScript
+npm run lint
+
+# Build frontend bundle
 npm run build
-NODE_ENV=production npm start
 ```
 
-The server listens on port `3000` by default. Set `PORT` to choose a different port. Keep `data/` writable so SQLite data persists. `MANGAX_DATA_DIR` selects a different data directory.
+## Production Build
 
-## Development commands
-
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start Express with the Vite development server. |
-| `npm run build` | Build frontend assets into `dist/`. |
-| `npm start` | Start the Express server. Set `NODE_ENV=production` to serve the build. |
-| `npm run lint` | Run TypeScript checks without emitting files. |
-| `npm test` | Run source registry, migration, reader, and application tests with a temporary SQLite database. |
-
-## Project structure
-
-```text
-src/
-  components/       React views, dialogs, and reader
-  services/         Frontend API client
-  server/
-    db/             SQLite initialization and migrations
-    services/       Monitoring, security, and safe HTTP requests
-    sources/        MangaDex, sample, and reviewed TypeScript adapters
-      custom/       Explicit registration point for trusted adapters
-    routes.ts       Express API routes
-  types.ts          Shared frontend types
-server.ts           Express and Vite application entry point
-data/               Local SQLite database (created at runtime)
-docs/               Architecture notes and adapter development guide
+```bash
+npm run tauri build
 ```
 
-## Website adapters
+Platform installers and standalone bundles are written to `src-tauri/target/release/bundle/`.
 
-The supported sources screen lists registered adapters and their domains. Adding a website integration requires implementing `MangaSource` in TypeScript and registering the reviewed module in `src/server/sources/custom/index.ts`. MangaX does not load uploaded or dynamically selected code.
+## Documentation
 
-See the [MangaX Adapter Development Guide](docs/ADAPTER_DEVELOPMENT.md) for the actual contract, domain matching, safe HTTP requests, and test workflow.
-
-## Data and security
-
-Manga, chapters, source records, reading preferences, progress, notifications, and monitoring history are stored in SQLite. Historical migration entries are retained; migration 6 removes retired parser configuration data and marks its tracked source rows unsupported without deleting library or reading data.
-
-Adapters use the shared safe HTTP utility for HTTP/HTTPS validation, public-address checks, redirect validation, request timeouts, and response-size limits. Reader images continue through the protected image proxy.
-
-See [Architecture and Usage](docs/ARCHITECTURE_AND_USAGE.md) and the [Adapter Development Guide](docs/ADAPTER_DEVELOPMENT.md).
+- [Architecture & Usage](docs/ARCHITECTURE_AND_USAGE.md)
+- [Rust Source Adapter Development](docs/ADAPTER_DEVELOPMENT.md)

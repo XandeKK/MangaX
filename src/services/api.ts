@@ -1,36 +1,142 @@
-import { Manga, Source, Chapter, ReaderPreferences, NotificationItem, CheckLog, MonitoringStatus } from '../types';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import {
+  Manga,
+  Source,
+  Chapter,
+  ReaderPreferences,
+  NotificationItem,
+  CheckLog,
+  MonitoringStatus,
+} from '../types';
 
-const LOCAL_COVER_URL_PATTERN = /^\/api\/covers\/[a-z0-9][a-z0-9_-]*\.webp$/i;
+const LOCAL_COVER_URL_PATTERN = /^\/api\/covers\/([a-z0-9][a-z0-9_-]*\.webp)$/i;
+
+function getCustomProtocolBase(): string {
+  if (typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent)) {
+    return 'http://mangax.localhost';
+  }
+  return 'mangax://localhost';
+}
+
+export function isDesktopApp(): boolean {
+  return isTauri();
+}
 
 export function proxiedImageUrl(rawUrl: string | null | undefined): string {
   if (!rawUrl) return '';
   const trimmed = rawUrl.trim();
-  if (LOCAL_COVER_URL_PATTERN.test(trimmed)) return trimmed;
+  const base = getCustomProtocolBase();
+
+  const localMatch = trimmed.match(LOCAL_COVER_URL_PATTERN);
+  if (localMatch) {
+    return isTauri() ? `${base}/covers/${localMatch[1]}` : trimmed;
+  }
+
   try {
     const url = new URL(trimmed);
     if (!['http:', 'https:'].includes(url.protocol)) return '';
-    return `/api/proxy/image?url=${encodeURIComponent(url.href)}`;
-  } catch { return ''; }
+    return `${base}/proxy?url=${encodeURIComponent(url.href)}`;
+  } catch {
+    return '';
+  }
+}
+
+export async function openExternalUrl(rawUrl: string): Promise<void> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('Somente URLs HTTP e HTTPS podem ser abertas externamente.');
+  }
+  if (isTauri()) {
+    await openUrl(parsed.href);
+  }
+}
+
+export async function pickLocalCoverImage(): Promise<string | null> {
+  if (!isTauri()) {
+    throw new Error('A seleção de arquivo local está disponível apenas no aplicativo desktop.');
+  }
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: 'Selecionar imagem de capa',
+    filters: [
+      {
+        name: 'Imagens',
+        extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
+      },
+    ],
+  });
+
+  if (!selected || Array.isArray(selected)) {
+    return null;
+  }
+
+  const res = await invoke<{ coverUrl: string }>('import_local_cover', {
+    filePath: selected,
+  });
+  return res.coverUrl;
+}
+
+function normalizeError(err: unknown, fallback: string): Error {
+  if (err instanceof Error) return err;
+  if (typeof err === 'string' && err.trim()) return new Error(err);
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as any).message === 'string') {
+    return new Error((err as any).message);
+  }
+  return new Error(fallback);
+}
+
+async function callCommand<T>(command: string, args?: Record<string, unknown>, fallback = 'Erro interno'): Promise<T> {
+  if (!isTauri()) {
+    throw new Error(
+      'Backend desktop Tauri não detectado. Execute o aplicativo nativo com "npm run tauri dev".'
+    );
+  }
+  try {
+    return await invoke<T>(command, args);
+  } catch (err) {
+    throw normalizeError(err, fallback);
+  }
 }
 
 export const api = {
-  // Manga endpoints
-  async getMangas(params?: { type?: string; status?: string; search?: string; sort?: string }): Promise<Manga[]> {
-    const query = new URLSearchParams();
-    if (params?.type && params.type !== 'all') query.set('type', params.type);
-    if (params?.status && params.status !== 'all') query.set('status', params.status);
-    if (params?.search) query.set('search', params.search);
-    if (params?.sort) query.set('sort', params.sort);
-
-    const res = await fetch(`/api/mangas?${query.toString()}`);
-    if (!res.ok) throw new Error('Falha ao listar obras');
-    return res.json();
+  // Manga commands
+  async getMangas(params?: {
+    type?: string;
+    status?: string;
+    search?: string;
+    sort?: string;
+  }): Promise<Manga[]> {
+    return callCommand<Manga[]>(
+      'list_mangas',
+      {
+        filter: {
+          type: params?.type && params.type !== 'all' ? params.type : undefined,
+          status: params?.status && params.status !== 'all' ? params.status : undefined,
+          search: params?.search || undefined,
+          sort: params?.sort || undefined,
+        },
+      },
+      'Falha ao listar obras'
+    );
   },
 
-  async getManga(id: string): Promise<{ manga: Manga; sources: Source[]; chapters: Chapter[]; preferences: ReaderPreferences }> {
-    const res = await fetch(`/api/mangas/${id}`);
-    if (!res.ok) throw new Error('Falha ao obter detalhes da obra');
-    return res.json();
+  async getManga(id: string): Promise<{
+    manga: Manga;
+    sources: Source[];
+    chapters: Chapter[];
+    preferences: ReaderPreferences;
+  }> {
+    return callCommand('get_manga', { id }, 'Falha ao obter detalhes da obra');
   },
 
   async createManga(data: {
@@ -44,126 +150,136 @@ export const api = {
     artist?: string;
     genres?: string[];
     altTitles?: string[];
-  }): Promise<{ id: string; title: string; chaptersCount: number }> {
-    const res = await fetch('/api/mangas', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Erro ao cadastrar obra');
-    }
-    return res.json();
+  }): Promise<{ id: string; title: string; chaptersCount: number; existing?: boolean }> {
+    return callCommand('create_manga', { input: data }, 'Erro ao cadastrar obra');
   },
 
   async updateManga(id: string, data: Partial<Manga> & { coverUrl?: string }): Promise<void> {
-    const res = await fetch(`/api/mangas/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: data.title,
-        description: data.description,
-        coverUrl: data.coverUrl !== undefined ? data.coverUrl : data.cover_url,
-        type: data.type,
-        status: data.status,
-        author: data.author,
-        artist: data.artist,
-        genres: data.genres,
-        altTitles: data.alt_titles
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Erro ao atualizar obra');
-    }
+    await callCommand(
+      'update_manga',
+      {
+        id,
+        input: {
+          title: data.title,
+          description: data.description,
+          coverUrl: data.coverUrl !== undefined ? data.coverUrl : data.cover_url,
+          type: data.type,
+          status: data.status,
+          author: data.author,
+          artist: data.artist,
+          genres: data.genres,
+          altTitles: data.alt_titles,
+        },
+      },
+      'Erro ao atualizar obra'
+    );
   },
 
   async deleteManga(id: string): Promise<void> {
-    const res = await fetch(`/api/mangas/${id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Erro ao excluir obra');
+    await callCommand('delete_manga', { id }, 'Erro ao excluir obra');
   },
 
-  async refreshManga(id: string): Promise<any> {
-    const res = await fetch(`/api/mangas/${id}/refresh`, { method: 'POST' });
-    if (!res.ok) throw new Error('Erro ao atualizar capítulos da obra');
-    return res.json();
+  async refreshManga(id: string): Promise<{
+    checkedCount: number;
+    newChaptersCount: number;
+    errors: string[];
+  }> {
+    return callCommand('refresh_manga', { id }, 'Erro ao atualizar capítulos da obra');
   },
 
-  // Sources endpoints
-  async addSource(mangaId: string, data: { name?: string; url: string; checkInterval?: number }): Promise<void> {
-    const res = await fetch(`/api/mangas/${mangaId}/sources`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    if (!res.ok) throw new Error('Erro ao adicionar fonte');
+  // Sources commands
+  async addSource(
+    mangaId: string,
+    data: { name?: string; url: string; checkInterval?: number }
+  ): Promise<void> {
+    await callCommand('add_source', { mangaId, input: data }, 'Erro ao adicionar fonte');
   },
 
   async deleteSource(sourceId: string): Promise<void> {
-    const res = await fetch(`/api/sources/${sourceId}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Erro ao remover fonte');
+    await callCommand('delete_source', { id: sourceId }, 'Erro ao remover fonte');
   },
 
-  async previewUrl(url: string): Promise<{ metadata: any; sourceName: string; sourceId: string; chaptersCount: number; health: Record<string, string>; warnings: string[] }> {
-    const res = await fetch('/api/sources/preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Erro ao extrair prévia da URL');
-    }
-    return res.json();
+  async previewUrl(url: string): Promise<{
+    metadata: any;
+    sourceName: string;
+    sourceId: string;
+    chaptersCount: number;
+    health: Record<string, string>;
+    warnings: string[];
+  }> {
+    return callCommand('preview_url', { url }, 'Erro ao extrair prévia da URL');
+  },
+
+  async searchMangaDex(query: string): Promise<
+    {
+      id: string;
+      title: string;
+      description: string;
+      coverUrl: string;
+      type: string;
+      url: string;
+    }[]
+  > {
+    return callCommand('search_mangadex', { query }, 'Não foi possível conectar ao MangaDex para busca.');
   },
 
   // Reading progress
-  async setChapterRead(chapterId: string, isRead?: boolean, lastPageRead?: number): Promise<{ isRead: boolean; unreadCount: number }> {
-    const res = await fetch(`/api/chapters/${chapterId}/read`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isRead, lastPageRead })
-    });
-    if (!res.ok) throw new Error('Erro ao alterar status do capítulo');
-    return res.json();
+  async setChapterRead(
+    chapterId: string,
+    isRead?: boolean,
+    lastPageRead?: number
+  ): Promise<{ isRead: boolean; unreadCount: number }> {
+    return callCommand(
+      'set_chapter_read',
+      { id: chapterId, isRead, lastPageRead },
+      'Erro ao alterar status do capítulo'
+    );
   },
 
   async markPreviousAsRead(chapterId: string): Promise<{ success: boolean; unreadCount: number }> {
-    const res = await fetch(`/api/chapters/${chapterId}/read-previous`, { method: 'POST' });
-    if (!res.ok) throw new Error('Erro ao marcar capítulos anteriores');
-    return res.json();
+    return callCommand(
+      'mark_previous_as_read',
+      { id: chapterId },
+      'Erro ao marcar capítulos anteriores'
+    );
   },
 
-  async updatePreferences(mangaId: string, preferences: Partial<ReaderPreferences>): Promise<void> {
-    const res = await fetch(`/api/mangas/${mangaId}/preferences`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        readingMode: preferences.reading_mode,
-        direction: preferences.direction,
-        nightFilter: preferences.night_filter,
-        scrollSnap: preferences.scroll_snap,
-        fitMode: preferences.fit_mode,
-        autoMarkRead: preferences.auto_mark_read,
-        lastPage: preferences.last_page
-      })
-    });
-    if (!res.ok) throw new Error('Erro ao salvar preferências do reader');
+  async updatePreferences(
+    mangaId: string,
+    preferences: Partial<ReaderPreferences>
+  ): Promise<void> {
+    await callCommand(
+      'update_preferences',
+      {
+        mangaId,
+        input: {
+          readingMode: preferences.reading_mode,
+          direction: preferences.direction,
+          nightFilter: preferences.night_filter,
+          scrollSnap:
+            preferences.scroll_snap !== undefined ? Boolean(preferences.scroll_snap) : undefined,
+          fitMode: preferences.fit_mode,
+          autoMarkRead:
+            preferences.auto_mark_read !== undefined
+              ? Boolean(preferences.auto_mark_read)
+              : undefined,
+          lastPage: preferences.last_page,
+        },
+      },
+      'Erro ao salvar preferências do reader'
+    );
   },
 
-  // Reader pages
+  // Reader pages & covers
   async getChapterPages(chapterId: string): Promise<{
     chapter: Chapter;
     manga: Manga;
     preferences: ReaderPreferences;
     pages: { index: number; url: string; width?: number; height?: number }[];
-    nextChapter: { id: string; chapter_number: number; chapter_number_text: string } | null;
-    prevChapter: { id: string; chapter_number: number; chapter_number_text: string } | null;
+    nextChapter: { id: string; chapter_number: number | null; chapter_number_text: string } | null;
+    prevChapter: { id: string; chapter_number: number | null; chapter_number_text: string } | null;
   }> {
-    const res = await fetch(`/api/reader/chapter/${chapterId}`);
-    if (!res.ok) throw new Error('Falha ao carregar páginas do capítulo');
-    return res.json();
+    return callCommand('get_chapter_pages', { id: chapterId }, 'Falha ao carregar páginas do capítulo');
   },
 
   async probeReader(data: { chapterId?: string; url?: string }): Promise<{
@@ -179,71 +295,83 @@ export const api = {
     canOpenInNewTab: boolean;
     message: string;
   }> {
-    const res = await fetch('/api/reader/probe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    if (!res.ok) throw new Error('Falha ao testar leitor');
-    return res.json();
+    return callCommand('probe_reader', { input: data }, 'Falha ao testar leitor');
+  },
+
+  async syncLocalCovers(): Promise<{ migrated: number; skipped: number; failed: number }> {
+    return callCommand('sync_local_covers', undefined, 'Falha ao sincronizar capas locais');
   },
 
   // Monitoring
   async getMonitorStatus(): Promise<MonitoringStatus> {
-    const res = await fetch('/api/monitor/status');
-    if (!res.ok) throw new Error('Erro ao consultar status do monitor');
-    return res.json();
+    return callCommand('get_monitor_status', undefined, 'Erro ao consultar status do monitor');
   },
 
-  async runMonitor(): Promise<any> {
-    const res = await fetch('/api/monitor/run', { method: 'POST' });
-    if (!res.ok) throw new Error('Erro ao disparar verificação');
-    return res.json();
+  async runMonitor(): Promise<{
+    checkedCount: number;
+    newChaptersCount: number;
+    errors: string[];
+  }> {
+    return callCommand('run_monitor', undefined, 'Erro ao disparar verificação');
   },
 
   async getMonitorLogs(): Promise<CheckLog[]> {
-    const res = await fetch('/api/monitor/logs');
-    if (!res.ok) throw new Error('Erro ao obter logs');
-    return res.json();
+    return callCommand('get_monitor_logs', undefined, 'Erro ao obter logs');
   },
 
-  async updateMonitorConfig(data: { intervalMinutes: number; concurrency: number; notificationsEnabled: boolean }): Promise<void> {
-    const res = await fetch('/api/monitor/config', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    if (!res.ok) throw new Error('Erro ao atualizar configurações do monitor');
+  async updateMonitorConfig(data: {
+    intervalMinutes: number;
+    concurrency: number;
+    notificationsEnabled: boolean;
+  }): Promise<void> {
+    await callCommand(
+      'update_monitor_config',
+      { input: data },
+      'Erro ao atualizar configurações do monitor'
+    );
   },
 
   // Notifications
   async getNotifications(): Promise<NotificationItem[]> {
-    const res = await fetch('/api/notifications');
-    if (!res.ok) return [];
-    return res.json();
+    if (!isTauri()) return [];
+    try {
+      return await invoke<NotificationItem[]>('get_notifications');
+    } catch {
+      return [];
+    }
   },
 
   async markNotificationRead(id: string): Promise<void> {
-    await fetch(`/api/notifications/${id}/read`, { method: 'POST' });
+    await callCommand('mark_notification_read', { id }, 'Erro ao marcar notificação como lida');
   },
 
   async clearNotifications(): Promise<void> {
-    await fetch('/api/notifications', { method: 'DELETE' });
+    await callCommand('clear_notifications', undefined, 'Erro ao limpar notificações');
   },
 
   // Diagnostic
   async getDiagnostics(): Promise<{
-    health: { id: string; name: string; status: 'ok' | 'degraded' | 'offline' | 'registered'; latencyMs: number; error?: string }[];
-    security: { totalBlocked: number; recentLogs: { timestamp: number; url: string; reason: string }[] };
+    health: {
+      id: string;
+      name: string;
+      status: 'ok' | 'degraded' | 'offline' | 'registered';
+      latencyMs: number;
+      error?: string;
+    }[];
+    security: {
+      totalBlocked: number;
+      recentLogs: { timestamp: number; url: string; reason: string }[];
+    };
   }> {
-    const res = await fetch('/api/sources/diagnostic');
-    if (!res.ok) throw new Error('Erro ao obter diagnóstico');
-    return res.json();
+    return callCommand('get_diagnostics', undefined, 'Erro ao obter diagnóstico');
   },
-  async getRegisteredSources(): Promise<{ id: string; name: string; domains: string[]; allowSubdomains: boolean }[]> {
-    const res = await fetch('/api/sources/registry');
-    if (!res.ok) throw new Error('Could not load registered source adapters.');
-    const result = await res.json();
+
+  async getRegisteredSources(): Promise<
+    { id: string; name: string; domains: string[]; allowSubdomains: boolean }[]
+  > {
+    const result = await callCommand<{
+      sources: { id: string; name: string; domains: string[]; allowSubdomains: boolean }[];
+    }>('get_registered_sources', undefined, 'Could not load registered source adapters.');
     return result.sources;
-  }
+  },
 };

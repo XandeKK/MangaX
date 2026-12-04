@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { X, Search, Globe, Plus, AlertCircle, Check, Loader2, Sparkles, BookOpen } from 'lucide-react';
-import { api, proxiedImageUrl } from '../services/api';
+import { X, Search, Globe, Plus, AlertCircle, Check, Loader2, Sparkles, BookOpen, FolderOpen } from 'lucide-react';
+import { api, pickLocalCoverImage, proxiedImageUrl } from '../services/api';
 import { MangaType, MangaStatus } from '../types';
 
 interface AddMangaModalProps {
@@ -84,32 +84,21 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
     setIsSearching(true);
     setError(null);
     try {
-      const res = await fetch(`https://api.mangadex.org/manga?title=${encodeURIComponent(searchQuery)}&limit=6&includes[]=cover_art`);
-      if (!res.ok) throw new Error('Falha na busca do MangaDex');
-      const data = await res.json();
-      const items = (data.data || []).map((item: any) => {
-        const attr = item.attributes;
-        const rels = item.relationships || [];
-        const titleObj = attr.title || {};
-        const mTitle = titleObj['pt-br'] || titleObj['en'] || Object.values(titleObj)[0] || 'Sem Título';
-        let fileName = '';
-        const cover = rels.find((r: any) => r.type === 'cover_art');
-        if (cover?.attributes?.fileName) fileName = cover.attributes.fileName;
-
-        return {
-          id: item.id,
-          title: mTitle,
-          description: attr.description?.['en'] || '',
-          coverUrl: fileName ? `https://uploads.mangadex.org/covers/${item.id}/${fileName}.256.jpg` : '',
-          type: attr.originalLanguage === 'ko' ? 'manhwa' : 'manga',
-          url: `https://mangadex.org/title/${item.id}`
-        };
-      });
+      const items = await api.searchMangaDex(searchQuery);
       setSearchResults(items);
     } catch (err: any) {
-      setError('Não foi possível conectar ao MangaDex para busca.');
+      setError(err.message || 'Não foi possível conectar ao MangaDex para busca.');
     } finally {
       setIsSearching(false);
+    }
+  };
+
+  const handlePickLocalCover = async () => {
+    try {
+      const localCover = await pickLocalCoverImage();
+      if (localCover) setCoverUrl(localCover);
+    } catch (err: any) {
+      setError(err.message || 'Não foi possível importar a imagem de capa.');
     }
   };
 
@@ -356,14 +345,25 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
               {/* Cover URL & Status row */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-neutral-300 mb-1.5">URL da Imagem da Capa</label>
-                  <input
-                    type="url"
-                    value={coverUrl}
-                    onChange={(e) => setCoverUrl(e.target.value)}
-                    placeholder="https://.../cover.jpg"
-                    className="w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
-                  />
+                  <label className="block text-xs font-medium text-neutral-300 mb-1.5">URL ou Arquivo da Imagem da Capa</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={coverUrl}
+                      onChange={(e) => setCoverUrl(e.target.value)}
+                      placeholder="https://.../cover.jpg ou escolha um arquivo local"
+                      className="flex-1 bg-neutral-950 border border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-amber-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={handlePickLocalCover}
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-neutral-200 bg-neutral-800 hover:bg-neutral-700 rounded-lg border border-neutral-700 transition-colors shrink-0"
+                      title="Selecionar imagem do computador"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Arquivo</span>
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-neutral-300 mb-1.5">Status</label>

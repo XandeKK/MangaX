@@ -14,7 +14,7 @@ import {
   Zap,
   Sparkles
 } from 'lucide-react';
-import { api, proxiedImageUrl } from '../services/api';
+import { api, openExternalUrl, proxiedImageUrl } from '../services/api';
 import { Manga } from '../types';
 
 export const DiagnosticView: React.FC<{ onOpenSources?: () => void }> = ({ onOpenSources }) => {
@@ -123,7 +123,7 @@ export const DiagnosticView: React.FC<{ onOpenSources?: () => void }> = ({ onOpe
   const handleOpenInNewTab = (url?: string) => {
     const targetUrl = url || probeResult?.chapterUrl;
     if (targetUrl) {
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      void openExternalUrl(targetUrl);
     }
   };
 

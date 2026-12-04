@@ -3,7 +3,8 @@ import {
   X, ChevronLeft, ChevronRight, BookOpen, Moon, Sun, Shield, 
   HelpCircle, Settings, Maximize2, Minimize2, Check, ArrowLeft, Loader2, Sparkles, ExternalLink, RefreshCw 
 } from 'lucide-react';
-import { api } from '../services/api';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { api, isDesktopApp, openExternalUrl, proxiedImageUrl } from '../services/api';
 import { Chapter, Manga, ReaderPreferences, ReadingMode, NightFilter } from '../types';
 import { ShortcutsModal } from './ShortcutsModal';
 
@@ -226,8 +227,18 @@ export const Reader: React.FC<ReaderProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [advancePage, previousPage, toggleReadingMode, toggleNightFilter, toggleScrollSnap, nextChapter, prevChapter, onChapterChange, onClose]);
 
-  // Fullscreen toggle
-  const toggleFullscreen = () => {
+  // Fullscreen toggle (native Tauri window with DOM fallback)
+  const toggleFullscreen = async () => {
+    const next = !isFullscreen;
+    if (isDesktopApp()) {
+      try {
+        await getCurrentWindow().setFullscreen(next);
+        setIsFullscreen(next);
+        return;
+      } catch {
+        // Fallback to WebView DOM fullscreen
+      }
+    }
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
       setIsFullscreen(true);
@@ -271,7 +282,7 @@ export const Reader: React.FC<ReaderProps> = ({
           <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
             {chapter?.url && (
               <button
-                onClick={() => window.open(chapter.url, '_blank')}
+                onClick={() => void openExternalUrl(chapter.url)}
                 className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-neutral-950 bg-amber-400 hover:bg-amber-300 rounded-lg shadow-sm transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -408,7 +419,7 @@ export const Reader: React.FC<ReaderProps> = ({
           {/* Open in external source in new tab */}
           {chapter?.url && (
             <button
-              onClick={() => window.open(chapter.url, '_blank')}
+              onClick={() => void openExternalUrl(chapter.url)}
               className="p-1.5 text-neutral-400 border border-neutral-800 rounded-lg hover:text-white hover:bg-neutral-800 transition-colors hidden sm:block"
               title="Abrir capítulo na fonte original (Nova Aba)"
             >
@@ -483,7 +494,7 @@ export const Reader: React.FC<ReaderProps> = ({
                   className={`w-full flex justify-center bg-neutral-950 ${scrollSnap ? 'snap-start-always' : ''}`}
                 >
                   <img
-                    src={`/api/proxy/image?url=${encodeURIComponent(p.url)}`}
+                    src={proxiedImageUrl(p.url)}
                     alt={`Página ${p.index}`}
                     loading="lazy"
                     className="w-full h-auto object-contain max-w-full pointer-events-none"
@@ -530,7 +541,7 @@ export const Reader: React.FC<ReaderProps> = ({
               {pages[currentPage] && (
                 <div className="max-h-[90vh] flex items-center justify-center bg-neutral-950">
                   <img
-                    src={`/api/proxy/image?url=${encodeURIComponent(pages[currentPage].url)}`}
+                    src={proxiedImageUrl(pages[currentPage].url)}
                     alt={`Página ${currentPage + 1}`}
                     className="max-h-[90vh] w-auto object-contain pointer-events-none"
                     onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
@@ -540,7 +551,7 @@ export const Reader: React.FC<ReaderProps> = ({
               {pages[currentPage - 1] && (
                 <div className="max-h-[90vh] flex items-center justify-center bg-neutral-950">
                   <img
-                    src={`/api/proxy/image?url=${encodeURIComponent(pages[currentPage - 1].url)}`}
+                    src={proxiedImageUrl(pages[currentPage - 1].url)}
                     alt={`Página ${currentPage}`}
                     className="max-h-[90vh] w-auto object-contain pointer-events-none"
                     onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
@@ -557,7 +568,7 @@ export const Reader: React.FC<ReaderProps> = ({
           >
             {pages[currentPage - 1] ? (
               <img
-                src={`/api/proxy/image?url=${encodeURIComponent(pages[currentPage - 1].url)}`}
+                src={proxiedImageUrl(pages[currentPage - 1].url)}
                 alt={`Página ${currentPage}`}
                 className="max-h-[92vh] max-w-[94vw] object-contain shadow-2xl pointer-events-none"
                 onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}

@@ -38,7 +38,7 @@ export const SourceManagementView: React.FC = () => {
     <header className="flex flex-col gap-3 border-b border-neutral-800 pb-5 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-white">Supported Sources</h1>
-        <p className="mt-1 text-xs text-neutral-400">MangaX chooses a reviewed TypeScript adapter automatically from a manga URL.</p>
+        <p className="mt-1 text-xs text-neutral-400">MangaX chooses a reviewed Rust source adapter automatically from a manga URL.</p>
       </div>
       <button onClick={() => void load()} disabled={loading} className="flex items-center gap-2 self-start rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-2 text-xs font-semibold text-white hover:bg-neutral-700 disabled:opacity-50">
         <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />Refresh status

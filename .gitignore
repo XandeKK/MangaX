@@ -2,6 +2,7 @@ node_modules/
 build/
 dist/
 coverage/
+src-tauri/target/
 data/*.sqlite
 .DS_Store
 *.log
