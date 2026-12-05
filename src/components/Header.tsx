@@ -1,10 +1,11 @@
 import React from 'react';
-import { BookOpen, Bell, Plus, ShieldCheck, Activity, HelpCircle } from 'lucide-react';
+import { Bell, Plus, HelpCircle } from 'lucide-react';
 import { NotificationItem } from '../types';
+import { AppTab } from './MobileNavBar';
 
 interface HeaderProps {
-  activeTab: 'library' | 'monitoring' | 'diagnostic' | 'sources';
-  setActiveTab: (tab: 'library' | 'monitoring' | 'diagnostic' | 'sources') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   onOpenAddModal: () => void;
   onOpenShortcuts: () => void;
   notifications: NotificationItem[];
@@ -26,8 +27,8 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="relative shrink-0 z-40 w-full bg-neutral-950/95 backdrop-blur-md border-b border-neutral-800 pt-safe px-safe touch-manipulation select-none">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Strict Top Bar Contract: Zone 1 (Wordmark) — Zone 2 (4-5 Nav Links on Desktop) — Zone 3 (Primary Action) */}
-        <div className="flex items-center justify-between gap-2 sm:gap-4 md:gap-8 h-14 md:h-16 min-w-0">
+        {/* Strict Top Bar Contract: Zone 1 (Wordmark) — Zone 2 (5 Nav Links on Desktop) — Zone 3 (Primary Action) */}
+        <div className="flex items-center justify-between gap-2 sm:gap-4 md:gap-6 h-14 md:h-16 min-w-0">
 
           {/* Zone 1: Single text element wordmark */}
           <button
@@ -41,8 +42,8 @@ export const Header: React.FC<HeaderProps> = ({
             <span>MangaX</span>
           </button>
 
-          {/* Zone 2: 4-5 concise single-line text navigation links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-neutral-400">
+          {/* Zone 2: 5 concise single-line text navigation links (Desktop) */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-400">
             <button
               type="button"
               onClick={() => setActiveTab('library')}
@@ -59,7 +60,23 @@ export const Header: React.FC<HeaderProps> = ({
                 activeTab === 'monitoring' ? 'text-amber-400 border-b-2 border-amber-400 py-4 -mb-[2px]' : ''
               }`}
             >
-              Monitoramento &amp; Logs
+              Monitoramento
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sources')}
+              className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${activeTab === 'sources' ? 'text-amber-400 border-b-2 border-amber-400 py-4 -mb-[2px]' : ''}`}
+            >
+              Fontes
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sync')}
+              className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${
+                activeTab === 'sync' ? 'text-amber-400 border-b-2 border-amber-400 py-4 -mb-[2px]' : ''
+              }`}
+            >
+              Sincronização
             </button>
             <button
               type="button"
@@ -68,33 +85,18 @@ export const Header: React.FC<HeaderProps> = ({
                 activeTab === 'diagnostic' ? 'text-amber-400 border-b-2 border-amber-400 py-4 -mb-[2px]' : ''
               }`}
             >
-              Fontes &amp; Diagnóstico
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('sources')}
-              className={`transition-colors whitespace-nowrap shrink-0 hover:text-white ${activeTab === 'sources' ? 'text-amber-400 border-b-2 border-amber-400 py-4 -mb-[2px]' : ''}`}
-            >
-              Supported Sources
-            </button>
-            <button
-              type="button"
-              onClick={onOpenShortcuts}
-              className="text-neutral-400 hover:text-white transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              <span>Atalhos</span>
-              <kbd className="px-1.5 py-0.5 text-[11px] font-mono bg-neutral-900 border border-neutral-700 rounded text-neutral-300">?</kbd>
+              Diagnóstico
             </button>
           </nav>
 
-          {/* Zone 3: Primary Action + Notifications */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          {/* Zone 3: Primary Action + Utilities */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onOpenShortcuts}
-              title="Gestos e Atalhos"
+              title="Gestos e Atalhos (?)"
               aria-label="Gestos e Atalhos"
-              className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-900 transition-colors"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:p-2 flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-900 transition-colors"
             >
               <HelpCircle className="w-5 h-5" />
             </button>

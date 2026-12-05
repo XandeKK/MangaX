@@ -123,18 +123,19 @@ impl MonitoringService {
         let conc = concurrency.clamp(1, 10);
         let notif_val = if notifications_enabled { "1" } else { "0" };
 
+        let now = now_millis();
         self.db.with_transaction(|tx| {
             tx.execute(
-                "INSERT OR REPLACE INTO monitor_config (key, value) VALUES ('check_interval_minutes', ?1)",
-                params![interval.to_string()],
+                "INSERT OR REPLACE INTO monitor_config (key, value, updated_at) VALUES ('check_interval_minutes', ?1, ?2)",
+                params![interval.to_string(), now],
             )?;
             tx.execute(
-                "INSERT OR REPLACE INTO monitor_config (key, value) VALUES ('concurrency_limit', ?1)",
-                params![conc.to_string()],
+                "INSERT OR REPLACE INTO monitor_config (key, value, updated_at) VALUES ('concurrency_limit', ?1, ?2)",
+                params![conc.to_string(), now],
             )?;
             tx.execute(
-                "INSERT OR REPLACE INTO monitor_config (key, value) VALUES ('notifications_enabled', ?1)",
-                params![notif_val],
+                "INSERT OR REPLACE INTO monitor_config (key, value, updated_at) VALUES ('notifications_enabled', ?1, ?2)",
+                params![notif_val, now],
             )?;
             Ok(())
         })?;
@@ -445,8 +446,8 @@ impl MonitoringService {
 
                     if notifications_enabled {
                         tx.execute(
-                            "INSERT INTO notifications (id, manga_id, chapter_id, title, chapter_number_text, source_name, detected_at, is_read)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+                            "INSERT INTO notifications (id, manga_id, chapter_id, title, chapter_number_text, source_name, detected_at, is_read, updated_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?7)",
                             params![
                                 short_id("notif"),
                                 source.manga_id,

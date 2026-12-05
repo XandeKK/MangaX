@@ -99,3 +99,95 @@ export interface MonitoringStatus {
   concurrencyLimit: number;
   lastCheckSummary: string;
 }
+
+export interface SyncDeviceIdentity {
+  deviceId: string;
+  deviceName: string;
+  platform: 'desktop' | 'android' | 'ios' | string;
+  autoSyncEnabled: boolean;
+  syncPort: number;
+}
+
+export interface PairingQrPayload {
+  v: number;
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  hosts: string[];
+  port: number;
+  token: string;
+  expiresAt: number;
+}
+
+export interface PairedDeviceInfo {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  keyFingerprint: string;
+  lastHost: string | null;
+  lastPort: number | null;
+  pairedAt: number;
+  lastSyncAt: number | null;
+  autoSyncEnabled: boolean;
+}
+
+export interface DiscoveredPeer {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  host: string;
+  port: number;
+  pairingActive: boolean;
+  alreadyPaired: boolean;
+  seenAt: number;
+}
+
+export interface SyncProgressEvent {
+  peerDeviceId: string;
+  peerName: string;
+  phase: string;
+  percent: number;
+  message: string;
+}
+
+export interface SyncRunSummary {
+  peerDeviceId: string;
+  peerName: string;
+  direction: string;
+  sentCount: number;
+  receivedCount: number;
+  mergedCount: number;
+  conflictsResolved: number;
+  coversTransferred: number;
+  startedAt: number;
+  finishedAt: number;
+}
+
+export interface SyncHistoryEntry {
+  id: string;
+  peerDeviceId: string;
+  peerName: string;
+  direction: string;
+  status: 'success' | 'error' | string;
+  startedAt: number;
+  finishedAt: number;
+  sentCount: number;
+  receivedCount: number;
+  mergedCount: number;
+  conflictsResolved: number;
+  coversTransferred: number;
+  errorMessage?: string | null;
+}
+
+export interface SyncStatusResponse {
+  device: SyncDeviceIdentity;
+  isHosting: boolean;
+  hostPort: number;
+  localIps: string[];
+  pairing: PairingQrPayload | null;
+  isSyncing: boolean;
+  activeProgress: SyncProgressEvent | null;
+  lastError: string | null;
+  lastSummary: SyncRunSummary | null;
+  pairedDevices: PairedDeviceInfo[];
+}

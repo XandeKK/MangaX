@@ -13,6 +13,7 @@ import { DiagnosticView } from './components/DiagnosticView';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { SourceManagementView } from './components/SourceManagementView';
+import { SyncView } from './components/SyncView';
 import { listen } from '@tauri-apps/api/event';
 import { api, isNativeApp, proxiedImageUrl } from './services/api';
 import { useAppResume, useAndroidBackNavigation } from './hooks/usePlatform';
@@ -82,20 +83,25 @@ export default function App() {
         void loadNotifications();
       }
     }, 15000);
-    let unlisten: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
     if (isNativeApp()) {
       listen('notifications-updated', () => {
         void loadNotifications();
         void loadMangas();
       })
-        .then((fn) => {
-          unlisten = fn;
-        })
+        .then((fn) => unlisteners.push(fn))
+        .catch(() => {});
+
+      listen('sync-completed', () => {
+        void loadNotifications();
+        void loadMangas();
+      })
+        .then((fn) => unlisteners.push(fn))
         .catch(() => {});
     }
     return () => {
       clearInterval(interval);
-      if (unlisten) unlisten();
+      unlisteners.forEach((fn) => fn());
     };
   }, [loadNotifications, loadMangas]);
 
@@ -472,9 +478,17 @@ export default function App() {
         {/* View 2: Monitoramento & Logs */}
         {activeTab === 'monitoring' && <MonitoringView />}
 
-        {/* View 3: Fontes & Diagnóstico */}
+        {/* View 3: Fontes, Sincronização & Diagnóstico */}
         {activeTab === 'diagnostic' && <DiagnosticView onOpenSources={handleOpenSourcesFromDiagnostic} />}
         {activeTab === 'sources' && <SourceManagementView />}
+        {activeTab === 'sync' && (
+          <SyncView
+            onSyncCompleted={() => {
+              void loadMangas();
+              void loadNotifications();
+            }}
+          />
+        )}
         </div>
       </main>
 

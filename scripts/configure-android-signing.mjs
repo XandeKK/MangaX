@@ -335,6 +335,36 @@ class MainActivity : TauriActivity() {
 `;
 }
 
+export function patchAndroidManifestSyncPermissions(originalContent) {
+  let content = originalContent.replace(/\r\n/g, '\n');
+  const requiredPermissions = [
+    '<uses-permission android:name="android.permission.INTERNET" />',
+    '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+    '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />',
+    '<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />',
+    '<uses-permission android:name="android.permission.CAMERA" />',
+    '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+  ];
+
+  const missing = requiredPermissions.filter((tag) => {
+    const nameMatch = tag.match(/android:name="([^"]+)"/);
+    if (!nameMatch) return false;
+    return !content.includes(nameMatch[1]);
+  });
+
+  if (missing.length === 0) {
+    return content;
+  }
+
+  const appTagMatch = content.match(/^[ \t]*<application\b/m);
+  if (!appTagMatch || appTagMatch.index === undefined) {
+    return content;
+  }
+
+  const insertion = `${missing.map((line) => `    ${line}`).join('\n')}\n`;
+  return `${content.slice(0, appTagMatch.index)}${insertion}${content.slice(appTagMatch.index)}`;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const fileFlagIdx = args.indexOf('--file');
@@ -371,6 +401,7 @@ function main() {
   }
 
   // Also ensure MainActivity.kt applies native system bar & display cutout insets
+  // and AndroidManifest.xml includes local network sync + optional camera permissions
   if (fileFlagIdx === -1) {
     const mainActivityPath = findMainActivityKt(ANDROID_MAIN_SRC_DIR);
     if (mainActivityPath) {
@@ -379,6 +410,16 @@ function main() {
       if (origActivity.replace(/\r\n/g, '\n') !== patchedActivity) {
         fs.writeFileSync(mainActivityPath, patchedActivity, 'utf8');
         console.log(`[android-signing] Configured native edge-to-edge safe insets in ${path.relative(REPO_ROOT, mainActivityPath)}`);
+      }
+    }
+
+    const manifestPath = path.join(ANDROID_MAIN_SRC_DIR, 'AndroidManifest.xml');
+    if (fs.existsSync(manifestPath)) {
+      const origManifest = fs.readFileSync(manifestPath, 'utf8');
+      const patchedManifest = patchAndroidManifestSyncPermissions(origManifest);
+      if (origManifest.replace(/\r\n/g, '\n') !== patchedManifest) {
+        fs.writeFileSync(manifestPath, patchedManifest, 'utf8');
+        console.log(`[android-signing] Configured LAN sync & camera permissions in ${path.relative(REPO_ROOT, manifestPath)}`);
       }
     }
   }

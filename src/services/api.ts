@@ -9,6 +9,11 @@ import {
   NotificationItem,
   CheckLog,
   MonitoringStatus,
+  SyncStatusResponse,
+  DiscoveredPeer,
+  PairedDeviceInfo,
+  SyncRunSummary,
+  SyncHistoryEntry,
 } from '../types';
 
 const LOCAL_COVER_URL_PATTERN = /^\/api\/covers\/([a-z0-9][a-z0-9_-]*\.webp)$/i;
@@ -443,5 +448,64 @@ export const api = {
       sources: { id: string; name: string; domains: string[]; allowSubdomains: boolean }[];
     }>('get_registered_sources', undefined, 'Could not load registered source adapters.');
     return result.sources;
+  },
+
+  // Local Network Bidirectional Sync (P2P LAN)
+  async getSyncStatus(): Promise<SyncStatusResponse> {
+    return callCommand('get_sync_status', undefined, 'Erro ao consultar status da sincronização local');
+  },
+
+  async startSyncHost(port?: number): Promise<SyncStatusResponse> {
+    return callCommand('start_sync_host', { port }, 'Erro ao iniciar servidor local de sincronização');
+  },
+
+  async stopSyncHost(): Promise<SyncStatusResponse> {
+    return callCommand('stop_sync_host', undefined, 'Erro ao parar servidor local de sincronização');
+  },
+
+  async refreshPairingToken(): Promise<SyncStatusResponse> {
+    return callCommand('refresh_pairing_token', undefined, 'Erro ao gerar novo código de pareamento');
+  },
+
+  async discoverSyncPeers(): Promise<DiscoveredPeer[]> {
+    return callCommand('discover_sync_peers', undefined, 'Erro ao buscar dispositivos na rede local');
+  },
+
+  async pairWithDevice(input: {
+    host: string;
+    port: number;
+    token: string;
+    expectedDeviceId?: string;
+  }): Promise<PairedDeviceInfo> {
+    return callCommand('pair_with_device', { input }, 'Erro ao parear com o dispositivo');
+  },
+
+  async syncWithDevice(
+    deviceId: string,
+    host?: string,
+    port?: number
+  ): Promise<SyncRunSummary> {
+    return callCommand(
+      'sync_with_device',
+      { deviceId, host, port },
+      'Erro ao sincronizar com o dispositivo'
+    );
+  },
+
+  async removePairedDevice(deviceId: string): Promise<void> {
+    await callCommand('remove_paired_device', { deviceId }, 'Erro ao revogar dispositivo pareado');
+  },
+
+  async updateSyncSettings(input: {
+    deviceName?: string;
+    autoSyncEnabled?: boolean;
+    syncPort?: number;
+    peerAutoSync?: { deviceId: string; enabled: boolean };
+  }): Promise<SyncStatusResponse> {
+    return callCommand('update_sync_settings', { input }, 'Erro ao salvar configurações de sincronização');
+  },
+
+  async getSyncHistory(): Promise<SyncHistoryEntry[]> {
+    return callCommand('get_sync_history', undefined, 'Erro ao carregar histórico de sincronização');
   },
 };

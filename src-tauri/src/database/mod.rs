@@ -18,6 +18,7 @@ const MIGRATION_004: &str = include_str!("../../migrations/004_parser_test_colum
 const MIGRATION_005: &str = include_str!("../../migrations/005_nullable_chapter_number.sql");
 const MIGRATION_006: &str = include_str!("../../migrations/006_retire_parser_configs.sql");
 const MIGRATION_007: &str = include_str!("../../migrations/007_chapter_canonical_key.sql");
+const MIGRATION_008: &str = include_str!("../../migrations/008_local_sync.sql");
 
 #[derive(Debug, Clone)]
 pub struct UpsertChapterParams<'a> {
@@ -263,7 +264,224 @@ impl Database {
             tx.commit()
                 .map_err(|e| format!("Commit migration 7 failed: {e}"))?;
         }
+
+        if current_version < 8 {
+            let now = now_millis();
+            let tx = guard
+                .transaction()
+                .map_err(|e| format!("Migration 8 transaction failed: {e}"))?;
+            tx.execute_batch(MIGRATION_008)
+                .map_err(|e| format!("Migration 8 failed: {e}"))?;
+
+            Self::ensure_column_tx(&tx, "sources", "updated_at", "INTEGER NOT NULL DEFAULT 0")
+                .map_err(|e| format!("Migration 8 sources.updated_at failed: {e}"))?;
+            Self::ensure_column_tx(&tx, "chapters", "updated_at", "INTEGER NOT NULL DEFAULT 0")
+                .map_err(|e| format!("Migration 8 chapters.updated_at failed: {e}"))?;
+            Self::ensure_column_tx(
+                &tx,
+                "chapters",
+                "read_updated_at",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            .map_err(|e| format!("Migration 8 chapters.read_updated_at failed: {e}"))?;
+            Self::ensure_column_tx(
+                &tx,
+                "monitor_config",
+                "updated_at",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            .map_err(|e| format!("Migration 8 monitor_config.updated_at failed: {e}"))?;
+            Self::ensure_column_tx(
+                &tx,
+                "notifications",
+                "updated_at",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            .map_err(|e| format!("Migration 8 notifications.updated_at failed: {e}"))?;
+
+            tx.execute(
+                "UPDATE sources SET updated_at = COALESCE(created_at, ?1) WHERE updated_at = 0",
+                params![now],
+            )
+            .map_err(|e| format!("Migration 8 backfill sources failed: {e}"))?;
+            tx.execute(
+                "UPDATE chapters
+                 SET updated_at = CASE
+                       WHEN COALESCE(read_at, 0) > COALESCE(detected_at, 0) THEN COALESCE(read_at, 0)
+                       ELSE COALESCE(detected_at, ?1)
+                     END,
+                     read_updated_at = COALESCE(read_at, 0)
+                 WHERE updated_at = 0",
+                params![now],
+            )
+            .map_err(|e| format!("Migration 8 backfill chapters failed: {e}"))?;
+            tx.execute(
+                "UPDATE monitor_config SET updated_at = ?1 WHERE updated_at = 0",
+                params![now],
+            )
+            .map_err(|e| format!("Migration 8 backfill monitor_config failed: {e}"))?;
+            tx.execute(
+                "UPDATE notifications SET updated_at = COALESCE(detected_at, ?1) WHERE updated_at = 0",
+                params![now],
+            )
+            .map_err(|e| format!("Migration 8 backfill notifications failed: {e}"))?;
+
+            Self::ensure_sync_device_state_tx(&tx, now)
+                .map_err(|e| format!("Migration 8 device state init failed: {e}"))?;
+
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (8, ?1)",
+                params![now],
+            )
+            .map_err(|e| format!("Recording migration 8 failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Commit migration 8 failed: {e}"))?;
+        } else {
+            // Ensure local sync device identity always exists even on older/copied databases
+            let tx = guard
+                .transaction()
+                .map_err(|e| format!("Sync identity transaction failed: {e}"))?;
+            Self::ensure_sync_device_state_tx(&tx, now_millis())
+                .map_err(|e| format!("Sync identity check failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Commit sync identity failed: {e}"))?;
+        }
         Ok(())
+    }
+
+    fn ensure_column_tx(
+        tx: &Transaction<'_>,
+        table: &str,
+        column: &str,
+        definition: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let mut stmt = tx.prepare(&format!("PRAGMA table_info({table})"))?;
+        let cols = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !cols.iter().any(|c| c == column) {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+        Ok(())
+    }
+
+    fn ensure_sync_device_state_tx(
+        tx: &Transaction<'_>,
+        now: i64,
+    ) -> Result<(), rusqlite::Error> {
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT device_id FROM sync_device_state WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if existing.is_none() {
+            let device_id = uuid::Uuid::new_v4().to_string();
+            let (platform, default_name) = if cfg!(target_os = "android") {
+                ("android", "Android MangaX")
+            } else if cfg!(target_os = "ios") {
+                ("ios", "iPhone MangaX")
+            } else {
+                ("desktop", "Desktop MangaX")
+            };
+            tx.execute(
+                "INSERT INTO sync_device_state (id, device_id, device_name, platform, auto_sync_enabled, sync_port, created_at)
+                 VALUES (1, ?1, ?2, ?3, 0, 47831, ?4)",
+                params![device_id, default_name, platform, now],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn get_local_device_id_tx(tx: &Transaction<'_>) -> Result<String, rusqlite::Error> {
+        tx.query_row(
+            "SELECT device_id FROM sync_device_state WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn record_tombstone_tx(
+        tx: &Transaction<'_>,
+        entity_type: &str,
+        entity_id: &str,
+        canonical_ref: Option<&str>,
+        deleted_at: i64,
+        device_id: &str,
+    ) -> Result<(), rusqlite::Error> {
+        tx.execute(
+            "INSERT INTO sync_tombstones (entity_type, entity_id, canonical_ref, deleted_at, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+               canonical_ref = COALESCE(excluded.canonical_ref, sync_tombstones.canonical_ref),
+               deleted_at = MAX(sync_tombstones.deleted_at, excluded.deleted_at),
+               device_id = CASE
+                 WHEN excluded.deleted_at >= sync_tombstones.deleted_at THEN excluded.device_id
+                 ELSE sync_tombstones.device_id
+               END",
+            params![entity_type, entity_id, canonical_ref, deleted_at, device_id],
+        )?;
+        Ok(())
+    }
+
+    /// Recompute derived manga columns (`unread_count`, `last_known_chapter_number`,
+    /// `last_read_chapter_id`, `last_read_chapter_number`) directly from the `chapters` table.
+    pub fn recompute_manga_stats_tx(
+        tx: &Transaction<'_>,
+        manga_id: &str,
+    ) -> Result<i64, rusqlite::Error> {
+        let unread_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM chapters WHERE manga_id = ?1 AND is_read = 0",
+            params![manga_id],
+            |row| row.get(0),
+        )?;
+
+        let max_chapter_number: Option<f64> = tx
+            .query_row(
+                "SELECT MAX(chapter_number) FROM chapters WHERE manga_id = ?1 AND chapter_number IS NOT NULL",
+                params![manga_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+
+        let last_read: Option<(String, Option<f64>)> = tx
+            .query_row(
+                "SELECT id, chapter_number
+                 FROM chapters
+                 WHERE manga_id = ?1 AND is_read = 1
+                 ORDER BY COALESCE(read_at, 0) DESC,
+                          CASE WHEN chapter_number IS NULL THEN 1 ELSE 0 END,
+                          chapter_number DESC
+                 LIMIT 1",
+                params![manga_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        let (last_read_id, last_read_num) = match last_read {
+            Some((cid, cnum)) => (Some(cid), cnum),
+            None => (None, None),
+        };
+
+        tx.execute(
+            "UPDATE mangas
+             SET unread_count = ?1,
+                 last_known_chapter_number = COALESCE(?2, last_known_chapter_number),
+                 last_read_chapter_id = ?3,
+                 last_read_chapter_number = ?4
+             WHERE id = ?5",
+            params![
+                unread_count,
+                max_chapter_number,
+                last_read_id,
+                last_read_num,
+                manga_id
+            ],
+        )?;
+
+        Ok(unread_count)
     }
 
     /// Upsert a scraped chapter using its stable canonical key scoped to `(manga_id, source_id)`.
@@ -294,6 +512,7 @@ impl Database {
             )
             .optional()?;
 
+        let now = now_millis();
         if let Some(chapter_id) = existing_id {
             tx.execute(
                 "UPDATE chapters
@@ -302,8 +521,9 @@ impl Database {
                      chapter_number_text = ?3,
                      volume = COALESCE(?4, volume),
                      url = ?5,
-                     release_date = COALESCE(?6, release_date)
-                 WHERE id = ?7",
+                     release_date = COALESCE(?6, release_date),
+                     updated_at = ?7
+                 WHERE id = ?8",
                 params![
                     p.title,
                     p.chapter_number,
@@ -311,6 +531,7 @@ impl Database {
                     p.volume,
                     p.url,
                     p.release_date,
+                    now,
                     chapter_id,
                 ],
             )?;
@@ -343,15 +564,16 @@ impl Database {
         tx.execute(
             "INSERT INTO chapters (
                 id, manga_id, source_id, title, chapter_number, chapter_number_text,
-                volume, url, release_date, detected_at, is_read, canonical_key
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11)
+                volume, url, release_date, detected_at, is_read, canonical_key, updated_at, read_updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, 0)
              ON CONFLICT(manga_id, source_id, canonical_key) DO UPDATE SET
                 title = excluded.title,
                 chapter_number = COALESCE(excluded.chapter_number, chapters.chapter_number),
                 chapter_number_text = excluded.chapter_number_text,
                 volume = COALESCE(excluded.volume, chapters.volume),
                 url = excluded.url,
-                release_date = COALESCE(excluded.release_date, chapters.release_date)",
+                release_date = COALESCE(excluded.release_date, chapters.release_date),
+                updated_at = excluded.updated_at",
             params![
                 chapter_id,
                 p.manga_id,
@@ -364,6 +586,7 @@ impl Database {
                 p.release_date,
                 p.detected_at,
                 canonical_key,
+                now,
             ],
         )?;
 
@@ -656,8 +879,8 @@ impl Database {
 
                 let source_id = format!("src-{id}");
                 tx.execute(
-                    "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, check_interval_minutes, last_checked_at, last_status, created_at)
-                     VALUES (?1, ?2, 'mangadex', 'MangaDex (Oficial)', ?3, 1, 30, ?4, 'ok', ?5)",
+                    "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, check_interval_minutes, last_checked_at, last_status, created_at, updated_at)
+                     VALUES (?1, ?2, 'mangadex', 'MangaDex (Oficial)', ?3, 1, 30, ?4, 'ok', ?5, ?5)",
                     params![source_id, id, main_url, now, now],
                 )?;
 
@@ -681,20 +904,25 @@ impl Database {
             ];
             for (cid, num, title, url, is_read) in sl_chapters {
                 let read_at = if is_read == 1 { Some(now - 3_600_000) } else { None };
+                let read_updated_at = read_at.unwrap_or(0);
+                let detected_at = now - 86_400_000 * (5 - num as i64);
+                let updated_at = read_updated_at.max(detected_at);
                 let ckey = canonical_chapter_key(Some("mangadex"), None, url, Some(num));
                 tx.execute(
-                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, canonical_key)
-                     VALUES (?1, 'solo-leveling-seed', 'src-solo-leveling-seed', ?2, ?3, ?4, ?5, '2024-01-10', ?6, ?7, ?8, ?9)",
+                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, canonical_key, updated_at, read_updated_at)
+                     VALUES (?1, 'solo-leveling-seed', 'src-solo-leveling-seed', ?2, ?3, ?4, ?5, '2024-01-10', ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         cid,
                         title,
                         num,
                         format!("Capítulo {}", num as i64),
                         url,
-                        now - 86_400_000 * (5 - num as i64),
+                        detected_at,
                         is_read,
                         read_at,
-                        ckey
+                        ckey,
+                        updated_at,
+                        read_updated_at
                     ],
                 )?;
             }
@@ -705,17 +933,18 @@ impl Database {
                 ("fr-ch-03", 3.0_f64, "Capítulo 3: Flores Lunares Azuis", "https://mangadex.org/chapter/sample-fr-3"),
             ];
             for (cid, num, title, url) in fr_chapters {
+                let detected_at = now - 86_400_000 * (4 - num as i64);
                 let ckey = canonical_chapter_key(Some("mangadex"), None, url, Some(num));
                 tx.execute(
-                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, canonical_key)
-                     VALUES (?1, 'frieren-seed', 'src-frieren-seed', ?2, ?3, ?4, ?5, '2024-02-15', ?6, 0, NULL, ?7)",
+                    "INSERT INTO chapters (id, manga_id, source_id, title, chapter_number, chapter_number_text, url, release_date, detected_at, is_read, read_at, canonical_key, updated_at, read_updated_at)
+                     VALUES (?1, 'frieren-seed', 'src-frieren-seed', ?2, ?3, ?4, ?5, '2024-02-15', ?6, 0, NULL, ?7, ?6, 0)",
                     params![
                         cid,
                         title,
                         num,
                         format!("Capítulo {}", num as i64),
                         url,
-                        now - 86_400_000 * (4 - num as i64),
+                        detected_at,
                         ckey
                     ],
                 )?;
@@ -729,8 +958,8 @@ impl Database {
                 ("notifications_enabled", "1"),
             ] {
                 tx.execute(
-                    "INSERT OR REPLACE INTO monitor_config (key, value) VALUES (?1, ?2)",
-                    params![k, v],
+                    "INSERT OR REPLACE INTO monitor_config (key, value, updated_at) VALUES (?1, ?2, ?3)",
+                    params![k, v, now],
                 )?;
             }
 
@@ -741,8 +970,8 @@ impl Database {
             )?;
 
             tx.execute(
-                "INSERT INTO notifications (id, manga_id, chapter_id, title, chapter_number_text, source_name, detected_at, is_read)
-                 VALUES ('notif-init-1', 'solo-leveling-seed', 'sl-ch-04', 'Solo Leveling (Only I Level Up)', 'Capítulo 4', 'MangaDex (Oficial)', ?1, 0)",
+                "INSERT INTO notifications (id, manga_id, chapter_id, title, chapter_number_text, source_name, detected_at, is_read, updated_at)
+                 VALUES ('notif-init-1', 'solo-leveling-seed', 'sl-ch-04', 'Solo Leveling (Only I Level Up)', 'Capítulo 4', 'MangaDex (Oficial)', ?1, 0, ?1)",
                 params![now - 1_800_000],
             )?;
 
@@ -1083,7 +1312,7 @@ mod tests {
         let versions: i64 = db
             .with_conn(|c| c.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0)))
             .unwrap();
-        assert_eq!(versions, 7);
+        assert_eq!(versions, 8);
 
         let parsers_table: i64 = db
             .with_conn(|c| {

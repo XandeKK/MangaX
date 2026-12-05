@@ -12,6 +12,7 @@ use crate::services::page_cache::{read_cached_page, write_cached_page};
 use crate::services::safe_http::{safe_fetch, SafeFetchOptions};
 use crate::services::security::{SecurityService, BLOCKED_AD_DOMAINS};
 use crate::services::sources::SourceRegistry;
+use crate::services::sync::SyncService;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(desktop)]
@@ -302,6 +303,9 @@ pub fn run() {
                 Arc::clone(&db),
                 Arc::clone(&registry),
             ));
+            let sync = Arc::new(SyncService::new(Arc::clone(&db)));
+            sync.attach_app_handle(app.handle().clone());
+            sync.start_auto_sync_loop();
 
             // Start background monitoring loop
             monitoring.start_background_loop(app.handle().clone());
@@ -327,6 +331,7 @@ pub fn run() {
                 registry,
                 security,
                 monitoring,
+                sync,
             });
 
             #[cfg(desktop)]
@@ -363,6 +368,16 @@ pub fn run() {
             commands::mark_notification_read,
             commands::clear_notifications,
             commands::get_diagnostics,
+            commands::get_sync_status,
+            commands::start_sync_host,
+            commands::stop_sync_host,
+            commands::refresh_pairing_token,
+            commands::discover_sync_peers,
+            commands::pair_with_device,
+            commands::sync_with_device,
+            commands::remove_paired_device,
+            commands::update_sync_settings,
+            commands::get_sync_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MangaX application");

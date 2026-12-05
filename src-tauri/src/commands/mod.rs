@@ -17,10 +17,16 @@ use crate::services::safe_http::{safe_fetch, SafeFetchOptions};
 use crate::services::security::{SecurityService, BLOCKED_AD_DOMAINS};
 use crate::services::sources::mangadex::MangaDexSource;
 use crate::services::sources::SourceRegistry;
+use crate::services::sync::merge::normalize_sync_url;
+use crate::services::sync::protocol::{
+    DiscoveredPeer, PairWithDeviceInput, PairedDeviceInfo, SyncHistoryEntry, SyncRunSummary,
+    SyncStatusResponse, UpdateSyncSettingsInput,
+};
+use crate::services::sync::SyncService;
 use crate::utils::{
     canonical_chapter_key, normalize_http_url, normalize_input_url, now_millis, short_id,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -35,6 +41,7 @@ pub struct AppState {
     pub registry: Arc<SourceRegistry>,
     pub security: Arc<SecurityService>,
     pub monitoring: Arc<MonitoringService>,
+    pub sync: Arc<SyncService>,
 }
 
 #[derive(Debug, Serialize)]
@@ -317,8 +324,8 @@ pub async fn create_manga(
         )?;
 
         tx.execute(
-            "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, check_interval_minutes, last_checked_at, last_status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 1, 30, ?6, 'ok', ?7)",
+            "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, check_interval_minutes, last_checked_at, last_status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 1, 30, ?6, 'ok', ?7, ?7)",
             params![source_id, manga_id, source_type, source_name, main_url, now, now],
         )?;
 
@@ -470,9 +477,25 @@ pub async fn update_manga(
 
 #[tauri::command]
 pub fn delete_manga(state: State<'_, AppState>, id: String) -> Result<SuccessResponse, String> {
-    let existing_cover = state.db.get_manga_by_id(&id)?.map(|m| m.cover_url);
-    state.db.with_conn(|conn| {
-        conn.execute("DELETE FROM mangas WHERE id = ?1", params![id])?;
+    let existing = state.db.get_manga_by_id(&id)?;
+    let existing_cover = existing.as_ref().map(|m| m.cover_url.clone());
+    let canonical_ref = existing
+        .as_ref()
+        .map(|m| normalize_sync_url(&m.main_url))
+        .filter(|u| !u.is_empty() && !u.starts_with("custom://"));
+    let now = now_millis();
+
+    state.db.with_transaction(|tx| {
+        let device_id = Database::get_local_device_id_tx(tx)?;
+        Database::record_tombstone_tx(
+            tx,
+            "manga",
+            &id,
+            canonical_ref.as_deref(),
+            now,
+            &device_id,
+        )?;
+        tx.execute("DELETE FROM mangas WHERE id = ?1", params![id])?;
         Ok(())
     })?;
 
@@ -533,10 +556,11 @@ pub fn add_source(
         .unwrap_or_else(|| extractor.name().to_string());
     let interval = input.check_interval.unwrap_or(30).clamp(1, 1440);
 
+    let now = now_millis();
     state.db.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, check_interval_minutes, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7)",
+            "INSERT INTO sources (id, manga_id, source_type, name, url, is_active, check_interval_minutes, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?7)",
             params![
                 source_id,
                 manga_id,
@@ -544,7 +568,7 @@ pub fn add_source(
                 display_name,
                 url,
                 interval,
-                now_millis()
+                now
             ],
         )?;
         Ok(())
@@ -558,8 +582,32 @@ pub fn add_source(
 
 #[tauri::command]
 pub fn delete_source(state: State<'_, AppState>, id: String) -> Result<SuccessResponse, String> {
-    state.db.with_conn(|conn| {
-        conn.execute("DELETE FROM sources WHERE id = ?1", params![id])?;
+    let now = now_millis();
+    state.db.with_transaction(|tx| {
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT manga_id, url FROM sources WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let device_id = Database::get_local_device_id_tx(tx)?;
+        let canonical_ref = existing
+            .as_ref()
+            .map(|(_, url)| normalize_sync_url(url))
+            .filter(|u| !u.is_empty());
+        Database::record_tombstone_tx(
+            tx,
+            "source",
+            &id,
+            canonical_ref.as_deref(),
+            now,
+            &device_id,
+        )?;
+        tx.execute("DELETE FROM sources WHERE id = ?1", params![id])?;
+        if let Some((manga_id, _)) = existing {
+            let _ = Database::recompute_manga_stats_tx(tx, &manga_id);
+        }
         Ok(())
     })?;
     Ok(SuccessResponse { success: true })
@@ -818,27 +866,20 @@ pub fn set_chapter_read(
 
     let unread_count = state.db.with_transaction(|tx| {
         tx.execute(
-            "UPDATE chapters SET is_read = ?1, read_at = ?2, last_page_read = ?3 WHERE id = ?4",
-            params![new_read_state, read_at, page, chapter.id],
+            "UPDATE chapters
+             SET is_read = ?1, read_at = ?2, last_page_read = ?3, updated_at = ?4, read_updated_at = ?4
+             WHERE id = ?5",
+            params![new_read_state, read_at, page, now, chapter.id],
         )?;
 
         if new_read_state == 1 {
             tx.execute(
-                "UPDATE mangas SET last_read_chapter_id = ?1, last_read_chapter_number = ?2, updated_at = ?3 WHERE id = ?4",
-                params![chapter.id, chapter.chapter_number, now, chapter.manga_id],
+                "UPDATE mangas SET updated_at = ?1 WHERE id = ?2",
+                params![now, chapter.manga_id],
             )?;
         }
 
-        let unread: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM chapters WHERE manga_id = ?1 AND is_read = 0",
-            params![chapter.manga_id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "UPDATE mangas SET unread_count = ?1 WHERE id = ?2",
-            params![unread, chapter.manga_id],
-        )?;
-        Ok(unread)
+        Database::recompute_manga_stats_tx(tx, &chapter.manga_id)
     })?;
 
     Ok(SetReadResponse {
@@ -867,26 +908,19 @@ pub fn mark_previous_as_read(
     let unread_count = state.db.with_transaction(|tx| {
         for prev_id in &previous_ids {
             tx.execute(
-                "UPDATE chapters SET is_read = 1, read_at = ?1 WHERE id = ?2",
+                "UPDATE chapters
+                 SET is_read = 1, read_at = ?1, updated_at = ?1, read_updated_at = ?1
+                 WHERE id = ?2",
                 params![now, prev_id],
             )?;
         }
 
         tx.execute(
-            "UPDATE mangas SET last_read_chapter_id = ?1, last_read_chapter_number = ?2, updated_at = ?3 WHERE id = ?4",
-            params![chapter.id, chapter.chapter_number, now, chapter.manga_id],
+            "UPDATE mangas SET updated_at = ?1 WHERE id = ?2",
+            params![now, chapter.manga_id],
         )?;
 
-        let unread: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM chapters WHERE manga_id = ?1 AND is_read = 0",
-            params![chapter.manga_id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "UPDATE mangas SET unread_count = ?1 WHERE id = ?2",
-            params![unread, chapter.manga_id],
-        )?;
-        Ok(unread)
+        Database::recompute_manga_stats_tx(tx, &chapter.manga_id)
     })?;
 
     Ok(MarkPreviousResponse {
@@ -981,10 +1015,11 @@ pub async fn get_chapter_pages(
 
     if !result.pages.is_empty() {
         let count = result.pages.len() as i64;
+        let now = now_millis();
         let _ = state.db.with_conn(|conn| {
             conn.execute(
-                "UPDATE chapters SET total_pages = ?1 WHERE id = ?2",
-                params![count, chapter.id],
+                "UPDATE chapters SET total_pages = ?1, updated_at = ?2 WHERE id = ?3",
+                params![count, now, chapter.id],
             )?;
             Ok(())
         });
@@ -1188,10 +1223,11 @@ pub fn mark_notification_read(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<SuccessResponse, String> {
+    let now = now_millis();
     state.db.with_conn(|conn| {
         conn.execute(
-            "UPDATE notifications SET is_read = 1 WHERE id = ?1",
-            params![id],
+            "UPDATE notifications SET is_read = 1, updated_at = ?1 WHERE id = ?2",
+            params![now, id],
         )?;
         Ok(())
     })?;
@@ -1200,8 +1236,20 @@ pub fn mark_notification_read(
 
 #[tauri::command]
 pub fn clear_notifications(state: State<'_, AppState>) -> Result<SuccessResponse, String> {
-    state.db.with_conn(|conn| {
-        conn.execute("DELETE FROM notifications", [])?;
+    let now = now_millis();
+    state.db.with_transaction(|tx| {
+        let device_id = Database::get_local_device_id_tx(tx)?;
+        let ids: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM notifications")?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
+        };
+        for nid in ids {
+            Database::record_tombstone_tx(tx, "notification", &nid, None, now, &device_id)?;
+        }
+        tx.execute("DELETE FROM notifications", [])?;
         Ok(())
     })?;
     Ok(SuccessResponse { success: true })
@@ -1212,4 +1260,76 @@ pub async fn get_diagnostics(state: State<'_, AppState>) -> Result<DiagnosticRes
     let health = state.registry.test_source_health().await;
     let security = state.security.get_blocked_stats();
     Ok(DiagnosticResponse { health, security })
+}
+
+// ==================== SINCRONIZAÇÃO EM REDE LOCAL (P2P LAN) ====================
+
+#[tauri::command]
+pub fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusResponse, String> {
+    state.sync.get_status()
+}
+
+#[tauri::command]
+pub async fn start_sync_host(
+    state: State<'_, AppState>,
+    port: Option<u16>,
+) -> Result<SyncStatusResponse, String> {
+    state.sync.start_host(port).await
+}
+
+#[tauri::command]
+pub fn stop_sync_host(state: State<'_, AppState>) -> Result<SyncStatusResponse, String> {
+    state.sync.stop_host()
+}
+
+#[tauri::command]
+pub fn refresh_pairing_token(state: State<'_, AppState>) -> Result<SyncStatusResponse, String> {
+    state.sync.refresh_pairing_token()
+}
+
+#[tauri::command]
+pub async fn discover_sync_peers(
+    state: State<'_, AppState>,
+) -> Result<Vec<DiscoveredPeer>, String> {
+    state.sync.discover_peers().await
+}
+
+#[tauri::command]
+pub async fn pair_with_device(
+    state: State<'_, AppState>,
+    input: PairWithDeviceInput,
+) -> Result<PairedDeviceInfo, String> {
+    state.sync.pair_with_device(input).await
+}
+
+#[tauri::command]
+pub async fn sync_with_device(
+    state: State<'_, AppState>,
+    device_id: String,
+    host: Option<String>,
+    port: Option<u16>,
+) -> Result<SyncRunSummary, String> {
+    state.sync.sync_with_device(&device_id, host, port).await
+}
+
+#[tauri::command]
+pub fn remove_paired_device(
+    state: State<'_, AppState>,
+    device_id: String,
+) -> Result<SuccessResponse, String> {
+    state.sync.remove_paired_device(&device_id)?;
+    Ok(SuccessResponse { success: true })
+}
+
+#[tauri::command]
+pub fn update_sync_settings(
+    state: State<'_, AppState>,
+    input: UpdateSyncSettingsInput,
+) -> Result<SyncStatusResponse, String> {
+    state.sync.update_settings(input)
+}
+
+#[tauri::command]
+pub fn get_sync_history(state: State<'_, AppState>) -> Result<Vec<SyncHistoryEntry>, String> {
+    state.sync.list_sync_history()
 }
