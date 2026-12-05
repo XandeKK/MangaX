@@ -90,7 +90,7 @@ export const MonitoringView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-fade-in">
+    <div className="space-y-6 sm:space-y-8 min-w-0 animate-fade-in">
 
       {/* Top Banner and Summary */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 sm:pb-6 border-b border-neutral-800">
@@ -222,7 +222,7 @@ export const MonitoringView: React.FC = () => {
       </div>
 
       {/* Verification Logs: Mobile Cards + Desktop Table */}
-      <div className="rounded-2xl bg-neutral-900/60 border border-neutral-800 overflow-hidden">
+      <div className="rounded-2xl bg-neutral-900/60 border border-neutral-800 overflow-x-clip">
         <div className="px-4 sm:px-6 py-4 border-b border-neutral-800 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-white">Histórico de Verificações</h2>
@@ -281,7 +281,7 @@ export const MonitoringView: React.FC = () => {
         </div>
 
         {/* Desktop Table (>= md) */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto touch-scroll-x">
           <table className="w-full text-left text-xs">
             <thead className="bg-neutral-950/80 text-neutral-400 border-b border-neutral-800 font-medium">
               <tr>

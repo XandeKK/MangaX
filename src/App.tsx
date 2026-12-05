@@ -158,6 +158,11 @@ export default function App() {
     ])
   );
 
+  // Reset viewport scroll position cleanly when switching top-level sections
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [activeTab]);
+
   // Global key listener for shortcuts modal (?)
   useEffect(() => {
     const handleGlobalKey = (e: KeyboardEvent) => {
@@ -227,7 +232,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh bg-neutral-950 text-neutral-100 flex flex-col font-sans overflow-x-hidden">
+    <div className="min-h-dvh bg-neutral-950 text-neutral-100 flex flex-col font-sans overflow-x-clip">
 
       {/* Top Bar Contract Navigation */}
       <Header
@@ -241,7 +246,7 @@ export default function App() {
       />
 
       {/* Main Content Area (safe horizontal margins + extra bottom space to clear bottom tab bar) */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-safe-page sm:px-6 lg:px-8 pt-4 sm:py-6 pb-safe-nav md:pb-8">
+      <main className="flex-1 max-w-7xl w-full min-w-0 mx-auto px-safe-page sm:px-6 lg:px-8 pt-4 sm:py-6 pb-safe-nav md:pb-8">
 
         {/* View 1: Biblioteca de Obras */}
         {activeTab === 'library' && (
@@ -263,7 +268,7 @@ export default function App() {
               </div>
 
               {/* Segmented Controls for Types and Unread Filter */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto overflow-y-hidden no-scrollbar touch-scroll-x -mx-1 px-1">
                 {[
                   { id: 'all', label: 'Todos' },
                   { id: 'unread', label: 'Não Lidos' },
@@ -358,7 +363,7 @@ export default function App() {
                   <div
                     key={m.id}
                     onClick={() => setSelectedMangaId(m.id)}
-                    className="flex items-center justify-between p-2.5 sm:p-3 min-h-[72px] rounded-xl bg-neutral-900/60 border border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/40 active:bg-neutral-800/60 cursor-pointer transition-all gap-3 sm:gap-4"
+                    className="flex items-center justify-between p-2.5 sm:p-3 min-h-[72px] rounded-xl bg-neutral-900/60 border border-neutral-800 hover:border-neutral-700 hover:bg-neutral-800/40 active:bg-neutral-800/60 cursor-pointer transition-all gap-3 sm:gap-4 select-none touch-pan-y"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-12 h-16 rounded-lg bg-neutral-950 overflow-hidden shrink-0 border border-neutral-800">

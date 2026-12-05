@@ -149,7 +149,7 @@ export const DiagnosticView: React.FC<{ onOpenSources?: () => void }> = ({ onOpe
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-fade-in">
+    <div className="space-y-6 sm:space-y-8 min-w-0 animate-fade-in">
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 sm:pb-6 border-b border-neutral-800">
@@ -455,7 +455,7 @@ export const DiagnosticView: React.FC<{ onOpenSources?: () => void }> = ({ onOpe
 
         <div className="pt-2">
           <h3 className="text-xs font-semibold text-neutral-300 mb-2">Últimos Eventos Bloqueados</h3>
-          <div className="max-h-48 overflow-y-auto space-y-1.5 bg-neutral-950 p-3 rounded-xl border border-neutral-800 text-xs font-mono">
+          <div className="md:max-h-48 md:overflow-y-auto space-y-1.5 bg-neutral-950 p-3 rounded-xl border border-neutral-800 text-xs font-mono">
             {data?.security.recentLogs && data.security.recentLogs.length > 0 ? (
               data.security.recentLogs.map((log, i) => (
                 <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-4 text-neutral-400 py-1.5 border-b border-neutral-800/50 last:border-0">
@@ -515,7 +515,7 @@ export const DiagnosticView: React.FC<{ onOpenSources?: () => void }> = ({ onOpe
               <Check className="w-4 h-4" />
               <span>Adapter check completed: {testResult.sourceName}</span>
             </div>
-            <pre className="p-3 bg-neutral-900 rounded-lg text-neutral-300 overflow-x-auto text-[11px] font-mono">
+            <pre className="p-3 bg-neutral-900 rounded-lg text-neutral-300 overflow-x-auto touch-scroll-x text-[11px] font-mono">
               {JSON.stringify(testResult.metadata, null, 2)}
             </pre>
           </div>

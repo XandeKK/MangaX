@@ -23,7 +23,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({ activeTab, setActive
   return (
     <nav
       aria-label="Navegação principal"
-      className="md:hidden fixed inset-x-0 bottom-0 z-40 w-full bg-neutral-950/95 backdrop-blur-md border-t border-neutral-800/90 pb-safe px-safe"
+      className="md:hidden fixed inset-x-0 bottom-0 z-40 w-full bg-neutral-950/95 backdrop-blur-md border-t border-neutral-800/90 pb-safe px-safe touch-manipulation select-none"
     >
       <div className="grid grid-cols-4 h-16 max-w-lg mx-auto px-1">
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {

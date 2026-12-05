@@ -34,7 +34,7 @@ export const SourceManagementView: React.FC = () => {
     registered: 'text-sky-200 bg-sky-400/10 border-sky-400/20'
   };
 
-  return <section className="space-y-5 sm:space-y-6 animate-fade-in">
+  return <section className="space-y-5 sm:space-y-6 min-w-0 animate-fade-in">
     <header className="flex flex-col gap-3 border-b border-neutral-800 pb-5 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">Supported Sources</h1>
@@ -58,7 +58,7 @@ export const SourceManagementView: React.FC = () => {
       {sources.map(source => {
         const current = health.find(result => result.id === source.id);
         const status = current?.status || 'registered';
-        return <article key={source.id} className="rounded-2xl border border-neutral-800 bg-neutral-900/70 p-4 sm:p-5">
+        return <article key={source.id} className="rounded-2xl border border-neutral-800 bg-neutral-900/70 p-4 sm:p-5 min-w-0">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/20 bg-amber-400/10 text-amber-300"><Server className="h-4 w-4" /></span>

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, Info, RefreshCw, X } from 'lucide-react';
 import { Manga } from '../types';
 import { proxiedImageUrl } from '../services/api';
@@ -14,6 +14,7 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
   const [showTouchMenu, setShowTouchMenu] = useState(false);
   const longPressTimerRef = useRef<number | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const touchMovedRef = useRef(false);
   const longPressTriggeredRef = useRef(false);
 
   const typeLabels: Record<string, string> = {
@@ -37,15 +38,30 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
     touchStartPosRef.current = null;
   };
 
+  useEffect(() => {
+    const handleScroll = () => {
+      if (longPressTimerRef.current !== null || touchStartPosRef.current !== null) {
+        touchMovedRef.current = true;
+        cancelLongPress();
+      }
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      cancelLongPress();
+    };
+  }, []);
+
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return;
     longPressTriggeredRef.current = false;
+    touchMovedRef.current = false;
     const touch = e.touches[0];
     touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTriggeredRef.current = true;
       setShowTouchMenu(true);
-    }, 480);
+    }, 500);
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
@@ -53,14 +69,16 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
     const touch = e.touches[0];
     const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
     const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
-    if (dx > 10 || dy > 10) {
+    if (dx > 8 || dy > 8) {
+      touchMovedRef.current = true;
       cancelLongPress();
     }
   };
 
   const handleCardClick = () => {
-    if (longPressTriggeredRef.current) {
+    if (longPressTriggeredRef.current || touchMovedRef.current) {
       longPressTriggeredRef.current = false;
+      touchMovedRef.current = false;
       return;
     }
     onSelect(manga);
@@ -74,7 +92,7 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
         onTouchMove={handleTouchMove}
         onTouchEnd={cancelLongPress}
         onTouchCancel={cancelLongPress}
-        className="group relative flex flex-col bg-neutral-900/60 border border-neutral-800 hover:border-neutral-700 rounded-xl overflow-hidden cursor-pointer transition-all duration-200 md:hover:-translate-y-0.5 active:scale-[0.985] select-none"
+        className="group relative flex flex-col bg-neutral-900/60 border border-neutral-800 hover:border-neutral-700 rounded-xl overflow-hidden cursor-pointer transition-all duration-200 md:hover:-translate-y-0.5 md:active:scale-[0.985] active:border-neutral-600 select-none touch-pan-y"
       >
         {/* Cover Image Container (3:4 ratio) */}
         <div className="relative aspect-[3/4] w-full bg-neutral-950 overflow-hidden">
