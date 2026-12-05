@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search, Plus, BookOpen, Grid, List
 } from 'lucide-react';
 import { Header } from './components/Header';
-import { MobileNavBar } from './components/MobileNavBar';
+import { MobileNavBar, AppTab } from './components/MobileNavBar';
 import { MangaCard } from './components/MangaCard';
 import { MangaDetailModal } from './components/MangaDetailModal';
 import { AddMangaModal } from './components/AddMangaModal';
@@ -15,11 +15,13 @@ import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { SourceManagementView } from './components/SourceManagementView';
 import { listen } from '@tauri-apps/api/event';
 import { api, isNativeApp, proxiedImageUrl } from './services/api';
-import { useAppResume, useOverlayBackNavigation } from './hooks/usePlatform';
+import { useAppResume, useAndroidBackNavigation } from './hooks/usePlatform';
 import { Manga, NotificationItem } from './types';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'library' | 'monitoring' | 'diagnostic' | 'sources'>('library');
+  const [activeTab, setActiveTab] = useState<AppTab>('library');
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const tabHistoryRef = useRef<AppTab[]>([]);
   const [mangas, setMangas] = useState<Manga[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -116,51 +118,76 @@ export default function App() {
     void loadMangas();
   }, [returnToMangaId, loadMangas]);
 
-  const activeOverlayKey = activeReadingChapterId
-    ? `reader:${activeReadingChapterId}`
-    : isShortcutsOpen
-    ? 'shortcuts'
-    : isNotificationsOpen
-    ? 'notifications'
-    : isAddModalOpen
-    ? 'add-manga'
-    : selectedMangaId
-    ? `manga-detail:${selectedMangaId}`
-    : activeTab !== 'library'
-    ? `subtab:${activeTab}`
-    : null;
+  const handleSelectTab = useCallback((nextTab: AppTab) => {
+    if (nextTab === 'library') {
+      tabHistoryRef.current = [];
+    } else {
+      tabHistoryRef.current = [];
+    }
+    setActiveTab(nextTab);
+  }, []);
 
-  // Single centralized Android hardware / gesture Back button handler
-  useOverlayBackNavigation(
-    activeOverlayKey,
-    useCallback(() => {
-      if (activeReadingChapterId) {
-        handleCloseReader();
-      } else if (isShortcutsOpen) {
-        setIsShortcutsOpen(false);
-      } else if (isNotificationsOpen) {
-        setIsNotificationsOpen(false);
-      } else if (isAddModalOpen) {
-        setIsAddModalOpen(false);
-      } else if (selectedMangaId) {
-        setSelectedMangaId(null);
-      } else if (activeTab !== 'library') {
-        setActiveTab('library');
-      }
-    }, [
-      activeReadingChapterId,
-      handleCloseReader,
-      isShortcutsOpen,
-      isNotificationsOpen,
-      isAddModalOpen,
-      selectedMangaId,
-      activeTab,
-    ])
-  );
+  const handleOpenSourcesFromDiagnostic = useCallback(() => {
+    tabHistoryRef.current = [...tabHistoryRef.current.filter((t) => t !== 'diagnostic'), 'diagnostic'];
+    setActiveTab('sources');
+  }, []);
 
-  // Reset viewport scroll position cleanly when switching top-level sections
+  const isAtInitialScreen =
+    activeTab === 'library' &&
+    !activeReadingChapterId &&
+    !isShortcutsOpen &&
+    !isNotificationsOpen &&
+    !isAddModalOpen &&
+    !selectedMangaId;
+
+  const handleNavigateBack = useCallback((): boolean => {
+    if (activeReadingChapterId) {
+      handleCloseReader();
+      return true;
+    }
+    if (isShortcutsOpen) {
+      setIsShortcutsOpen(false);
+      return true;
+    }
+    if (isNotificationsOpen) {
+      setIsNotificationsOpen(false);
+      return true;
+    }
+    if (isAddModalOpen) {
+      setIsAddModalOpen(false);
+      return true;
+    }
+    if (selectedMangaId) {
+      setSelectedMangaId(null);
+      setReturnToMangaId(null);
+      return true;
+    }
+    if (activeTab !== 'library') {
+      const previousTab = tabHistoryRef.current.pop();
+      setActiveTab(previousTab && previousTab !== activeTab ? previousTab : 'library');
+      return true;
+    }
+    return false;
+  }, [
+    activeReadingChapterId,
+    handleCloseReader,
+    isShortcutsOpen,
+    isNotificationsOpen,
+    isAddModalOpen,
+    selectedMangaId,
+    activeTab,
+  ]);
+
+  // Centralized Android hardware/system Back handler with double-back-to-exit
+  const { showExitToast } = useAndroidBackNavigation({
+    isAtInitialScreen,
+    onNavigateBack: handleNavigateBack,
+    exitWindowMs: 2200,
+  });
+
+  // Reset bounded main scroll container cleanly when switching top-level sections
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab]);
 
   // Global key listener for shortcuts modal (?)
@@ -232,12 +259,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh bg-neutral-950 text-neutral-100 flex flex-col font-sans overflow-x-clip">
+    <div className="h-full w-full bg-neutral-950 text-neutral-100 flex flex-col font-sans overflow-hidden">
 
-      {/* Top Bar Contract Navigation */}
+      {/* Top Bar Contract Navigation (bounds top edge of scrollable content) */}
       <Header
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleSelectTab}
         onOpenAddModal={() => setIsAddModalOpen(true)}
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
         notifications={notifications}
@@ -245,8 +272,13 @@ export default function App() {
         isNotificationsOpen={isNotificationsOpen}
       />
 
-      {/* Main Content Area (safe horizontal margins + extra bottom space to clear bottom tab bar) */}
-      <main className="flex-1 max-w-7xl w-full min-w-0 mx-auto px-safe-page sm:px-6 lg:px-8 pt-4 sm:py-6 pb-safe-nav md:pb-8">
+      {/* Bounded Scrollable Main Content Area (strictly between Header and MobileNavBar) */}
+      <main
+        ref={mainScrollRef}
+        tabIndex={-1}
+        className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-clip touch-scroll-y focus:outline-none"
+      >
+        <div className="max-w-7xl w-full min-w-0 mx-auto px-safe-page sm:px-6 lg:px-8 pt-4 pb-6 sm:py-6 md:pb-8">
 
         {/* View 1: Biblioteca de Obras */}
         {activeTab === 'library' && (
@@ -441,13 +473,26 @@ export default function App() {
         {activeTab === 'monitoring' && <MonitoringView />}
 
         {/* View 3: Fontes & Diagnóstico */}
-        {activeTab === 'diagnostic' && <DiagnosticView onOpenSources={() => setActiveTab('sources')} />}
+        {activeTab === 'diagnostic' && <DiagnosticView onOpenSources={handleOpenSourcesFromDiagnostic} />}
         {activeTab === 'sources' && <SourceManagementView />}
-
+        </div>
       </main>
 
-      {/* Mobile Bottom Tab Bar Navigation */}
-      <MobileNavBar activeTab={activeTab} setActiveTab={setActiveTab} />
+      {/* Mobile Bottom Tab Bar Navigation (bounds bottom edge of scrollable content) */}
+      <MobileNavBar activeTab={activeTab} setActiveTab={handleSelectTab} />
+
+      {/* Native-style Android Double-Back Exit Confirmation Snackbar */}
+      {showExitToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-4 bottom-20 md:bottom-6 z-[60] flex justify-center pointer-events-none px-safe"
+        >
+          <div className="px-4 py-2.5 rounded-full bg-neutral-900/95 border border-neutral-700/80 text-neutral-100 text-xs sm:text-sm font-medium shadow-2xl backdrop-blur-md">
+            Press back again to exit the application.
+          </div>
+        </div>
+      )}
 
       {/* Manga Detail Modal */}
       {selectedMangaId && !activeReadingChapterId && (

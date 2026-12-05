@@ -83,41 +83,171 @@ export function useAppResume(onResume: () => void): void {
   }, []);
 }
 
+export type BackDecision = 'handled' | 'exit';
+
+declare global {
+  interface Window {
+    __mangaxNativeBackBridge?: boolean;
+    __mangaxHandleAndroidBack?: () => BackDecision;
+  }
+}
+
+export interface ExitBackController {
+  handleBack: (nowMs?: number) => BackDecision;
+  reset: () => void;
+  isArmed: (nowMs?: number) => boolean;
+}
+
 /**
- * Single centralized Android hardware/gesture Back navigation coordinator.
- *
- * Maintains at most ONE synthetic history guard entry whenever any overlay or
- * sub-view is open. Switching directly between overlays (e.g., closing the
- * chapter list modal and opening the Reader) keeps the single guard active
- * without calling `window.history.back()`, avoiding the asynchronous `popstate`
- * race that previously dismissed the newly opened Reader.
+ * Pure double-back-to-exit state machine so timing, reset, and navigation
+ * priority rules are deterministic and directly verifiable in automated tests.
  */
-export function useOverlayBackNavigation(
-  activeOverlayKey: string | null,
-  onBack: () => void,
-): void {
-  const onBackRef = useRef(onBack);
-  onBackRef.current = onBack;
-  const activeKeyRef = useRef<string | null>(activeOverlayKey);
-  activeKeyRef.current = activeOverlayKey;
-  const hasGuardRef = useRef(false);
+export function createExitBackController(options: {
+  exitWindowMs?: number;
+  onNavigateBack: () => boolean;
+  onShowExitPrompt: () => void;
+  onHideExitPrompt: () => void;
+}): ExitBackController {
+  const exitWindowMs = options.exitWindowMs ?? 2200;
+  let armedUntil = 0;
+
+  const reset = () => {
+    if (armedUntil !== 0) {
+      armedUntil = 0;
+      options.onHideExitPrompt();
+    }
+  };
+
+  const isArmed = (nowMs = Date.now()) => armedUntil > 0 && nowMs < armedUntil;
+
+  const handleBack = (nowMs = Date.now()): BackDecision => {
+    if (options.onNavigateBack()) {
+      reset();
+      return 'handled';
+    }
+
+    if (armedUntil > 0 && nowMs < armedUntil) {
+      armedUntil = 0;
+      options.onHideExitPrompt();
+      return 'exit';
+    }
+
+    armedUntil = nowMs + exitWindowMs;
+    options.onShowExitPrompt();
+    return 'handled';
+  };
+
+  return { handleBack, reset, isArmed };
+}
+
+/**
+ * Centralized Android hardware/system Back button coordinator with double-back-to-exit.
+ *
+ * - On Android Tauri APKs, `MainActivity.kt`'s `OnBackPressedDispatcher` calls
+ *   `window.__mangaxHandleAndroidBack()` directly, avoiding `window.history.back()`
+ *   race conditions and guaranteeing one back press triggers at most one action.
+ * - On non-native browsers, a single synthetic history guard keeps browser Back
+ *   aligned with the same in-app navigation stack.
+ */
+export function useAndroidBackNavigation(options: {
+  isAtInitialScreen: boolean;
+  onNavigateBack: () => boolean;
+  exitWindowMs?: number;
+}): {
+  showExitToast: boolean;
+  resetExitConfirmation: () => void;
+} {
+  const exitWindowMs = options.exitWindowMs ?? 2200;
+  const [showExitToast, setShowExitToast] = useState(false);
+
+  const onNavigateBackRef = useRef(options.onNavigateBack);
+  onNavigateBackRef.current = options.onNavigateBack;
+  const isAtInitialScreenRef = useRef(options.isAtInitialScreen);
+  isAtInitialScreenRef.current = options.isAtInitialScreen;
+
+  const toastTimerRef = useRef<number | null>(null);
+  const hasBrowserGuardRef = useRef(false);
   const ignorePopCountRef = useRef(0);
 
+  const clearToastTimer = () => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  };
+
+  const controllerRef = useRef<ExitBackController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = createExitBackController({
+      exitWindowMs,
+      onNavigateBack: () => {
+        if (typeof window !== 'undefined') {
+          const dismissEvent = new CustomEvent('mangax:dismiss-transient', { cancelable: true });
+          const notCancelled = window.dispatchEvent(dismissEvent);
+          if (!notCancelled) {
+            return true;
+          }
+        }
+        return onNavigateBackRef.current();
+      },
+      onShowExitPrompt: () => {
+        clearToastTimer();
+        setShowExitToast(true);
+        toastTimerRef.current = window.setTimeout(() => {
+          toastTimerRef.current = null;
+          controllerRef.current?.reset();
+        }, exitWindowMs);
+      },
+      onHideExitPrompt: () => {
+        clearToastTimer();
+        setShowExitToast(false);
+      },
+    });
+  }
+
+  const resetExitConfirmation = () => {
+    controllerRef.current?.reset();
+  };
+
+  // Navigating away from the initial screen always resets exit confirmation
+  useEffect(() => {
+    if (!options.isAtInitialScreen) {
+      controllerRef.current?.reset();
+    }
+  }, [options.isAtInitialScreen]);
+
+  // Register native Android bridge (`MainActivity.kt` -> `window.__mangaxHandleAndroidBack`)
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    window.__mangaxHandleAndroidBack = (): BackDecision => {
+      return controllerRef.current ? controllerRef.current.handleBack() : 'exit';
+    };
+
+    return () => {
+      clearToastTimer();
+      delete window.__mangaxHandleAndroidBack;
+    };
+  }, []);
+
+  // Browser fallback (skipped on native Android Tauri where MainActivity.kt owns OnBackPressedDispatcher)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isNativeAndroid = isTauri() && /android/i.test(navigator.userAgent || '');
+    if (isNativeAndroid) return;
 
     const handlePopState = () => {
       if (ignorePopCountRef.current > 0) {
         ignorePopCountRef.current -= 1;
         return;
       }
-      if (!activeKeyRef.current) {
-        hasGuardRef.current = false;
+      if (window.__mangaxNativeBackBridge) {
         return;
       }
-
-      hasGuardRef.current = false;
-      onBackRef.current();
+      hasBrowserGuardRef.current = false;
+      if (!isAtInitialScreenRef.current) {
+        controllerRef.current?.handleBack();
+      }
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -126,19 +256,23 @@ export function useOverlayBackNavigation(
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const isNativeAndroid = isTauri() && /android/i.test(navigator.userAgent || '');
+    if (isNativeAndroid || window.__mangaxNativeBackBridge) return;
 
-    if (activeOverlayKey) {
-      if (!hasGuardRef.current) {
+    if (!options.isAtInitialScreen) {
+      if (!hasBrowserGuardRef.current) {
         window.history.pushState({ mangaxBackGuard: true }, '');
-        hasGuardRef.current = true;
+        hasBrowserGuardRef.current = true;
       }
-    } else if (hasGuardRef.current) {
-      hasGuardRef.current = false;
+    } else if (hasBrowserGuardRef.current) {
+      hasBrowserGuardRef.current = false;
       if (window.history.state?.mangaxBackGuard === true) {
         ignorePopCountRef.current += 1;
         window.history.back();
       }
     }
-  }, [activeOverlayKey]);
+  }, [options.isAtInitialScreen]);
+
+  return { showExitToast, resetExitConfirmation };
 }
 

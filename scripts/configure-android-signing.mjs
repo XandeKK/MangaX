@@ -259,13 +259,29 @@ export function patchMainActivityInsets(originalContent) {
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-// MANGAX_ANDROID_INSETS_CONFIGURED
+// MANGAX_ANDROID_INSETS_AND_BACK_CONFIGURED
 class MainActivity : TauriActivity() {
+  private var isHandlingBack = false
+
+  private fun findWebView(view: View?): WebView? {
+    if (view is WebView) return view
+    if (view is ViewGroup) {
+      for (i in 0 until view.childCount) {
+        val found = findWebView(view.getChildAt(i))
+        if (found != null) return found
+      }
+    }
+    return null
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.parseColor("#0A0A0A")),
@@ -285,6 +301,35 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     ViewCompat.requestApplyInsets(rootView)
+    rootView.post { ViewCompat.requestApplyInsets(rootView) }
+
+    onBackPressedDispatcher.addCallback(
+      this,
+      object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+          if (isHandlingBack) return
+          val webView = findWebView(rootView)
+          if (webView == null) {
+            isEnabled = false
+            finish()
+            return
+          }
+          isHandlingBack = true
+          webView.evaluateJavascript(
+            "(function(){ window.__mangaxNativeBackBridge = true; return typeof window.__mangaxHandleAndroidBack === 'function' ? window.__mangaxHandleAndroidBack() : 'fallback'; })()",
+          ) { rawResult ->
+            isHandlingBack = false
+            val decision = rawResult?.trim()?.trim('"')
+            if (decision == "exit" || decision == "fallback") {
+              runOnUiThread {
+                isEnabled = false
+                finish()
+              }
+            }
+          }
+        }
+      },
+    )
   }
 }
 `;

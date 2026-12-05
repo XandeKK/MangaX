@@ -45,12 +45,22 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
         cancelLongPress();
       }
     };
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
     return () => {
-      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('scroll', handleScroll, { capture: true });
       cancelLongPress();
     };
   }, []);
+
+  useEffect(() => {
+    if (!showTouchMenu) return;
+    const handleDismiss = (e: Event) => {
+      e.preventDefault();
+      setShowTouchMenu(false);
+    };
+    window.addEventListener('mangax:dismiss-transient', handleDismiss);
+    return () => window.removeEventListener('mangax:dismiss-transient', handleDismiss);
+  }, [showTouchMenu]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length !== 1) return;
