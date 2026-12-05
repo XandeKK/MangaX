@@ -9,11 +9,39 @@ use scraper::{ElementRef, Html, Node, Selector};
 use std::collections::{HashMap, HashSet};
 use url::Url;
 
+use crate::services::security::BLOCKED_AD_DOMAINS;
+
 const SOURCE_HOST: &str = "demonicscans.org";
-const IMAGE_HOST: &str = "cdn2.demoniclibs.com";
-const COVER_HOSTS: &[&str] = &[SOURCE_HOST, "readermc.org"];
-const PAGE_IMAGE_HOSTS: &[&str] = &[SOURCE_HOST, IMAGE_HOST];
-const USER_AGENT: &str = "MangaX/1.0 (+desktop manga library)";
+const KNOWN_IMAGE_BASE_DOMAINS: &[&str] = &[
+    "demoniclibs.com",
+    "librarydm.com",
+    "readermc.org",
+    SOURCE_HOST,
+];
+const COVER_BASE_DOMAINS: &[&str] = &[
+    SOURCE_HOST,
+    "readermc.org",
+    "demoniclibs.com",
+    "librarydm.com",
+];
+const NON_READER_HOSTS: &[&str] = &[
+    "upload.wikimedia.org",
+    "wikimedia.org",
+    "flaticon.com",
+    "gravatar.com",
+    "paypal.com",
+    "paypalobjects.com",
+    "discord.com",
+    "discordapp.com",
+    "patreon.com",
+    "ko-fi.com",
+    "buymeacoffee.com",
+    "facebook.com",
+    "twitter.com",
+    "x.com",
+    "instagram.com",
+];
+const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 MangaX/1.0";
 
 static CHAPTER_NUM_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\b(?:chapter|ch\.?)[\s#-]*(\d+(?:\.\d+)?)").unwrap());
@@ -33,10 +61,42 @@ static CHAPTER_PATH_TOKEN_RE: Lazy<Regex> =
 static EXTERNAL_ID_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^[a-z\d_-]+$").unwrap());
 static CHAPTER_COUNT_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)(\d+)\s+chapters?\b").unwrap());
+static PAGE_FILENAME_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:page[_-]?|p[_-]?|img[_-]?)?\d{1,4}(?:[_-]\d{1,3})?\.(?:jpe?g|png|webp|avif|gif)$")
+        .unwrap()
+});
+static IMAGE_EXT_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\.(?:jpe?g|png|webp|avif|gif)(?:$|\?)").unwrap());
+static CSS_DIM_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)(?:^|;)\s*(width|height)\s*:\s*(\d+(?:\.\d+)?)px").unwrap());
 
-fn allowed_absolute_url(raw_value: &str, base_url: &str, allowed_hosts: &[&str]) -> Option<String> {
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+fn is_known_image_host(host: &str) -> bool {
+    KNOWN_IMAGE_BASE_DOMAINS
+        .iter()
+        .any(|domain| host_matches_domain(host, domain))
+}
+
+fn is_blocked_or_non_reader_host(host: &str) -> bool {
+    BLOCKED_AD_DOMAINS
+        .iter()
+        .any(|blocked| host_matches_domain(host, blocked))
+        || NON_READER_HOSTS
+            .iter()
+            .any(|non_reader| host_matches_domain(host, non_reader))
+}
+
+fn resolve_http_url(raw_value: &str, base_url: &str) -> Option<Url> {
     let trimmed = raw_value.trim();
-    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("data:") {
+    if trimmed.is_empty()
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("data:")
+        || trimmed.starts_with("javascript:")
+        || trimmed.starts_with("blob:")
+    {
         return None;
     }
     let base = Url::parse(base_url).ok()?;
@@ -47,12 +107,213 @@ fn allowed_absolute_url(raw_value: &str, base_url: &str, allowed_hosts: &[&str])
     {
         return None;
     }
+    url.set_fragment(None);
+    Some(url)
+}
+
+fn allowed_absolute_url(raw_value: &str, base_url: &str, allowed_domains: &[&str]) -> Option<String> {
+    let url = resolve_http_url(raw_value, base_url)?;
     let host = url.host_str()?.to_ascii_lowercase();
-    if !allowed_hosts.iter().any(|allowed| host == *allowed) {
+    if !allowed_domains
+        .iter()
+        .any(|allowed| host_matches_domain(&host, allowed))
+    {
         return None;
     }
-    url.set_fragment(None);
     Some(url.to_string())
+}
+
+fn extract_image_raw_url<'a>(el: &'a scraper::node::Element) -> Option<&'a str> {
+    for attr in [
+        "data-src",
+        "data-lazy-src",
+        "data-original",
+        "data-url",
+        "data-img",
+        "data-cfsrc",
+        "src",
+    ] {
+        if let Some(val) = el.attr(attr).map(str::trim).filter(|v| !v.is_empty()) {
+            if !val.starts_with("data:") && !val.starts_with('#') {
+                return Some(val);
+            }
+        }
+    }
+    first_srcset_url(el.attr("data-srcset")).or_else(|| first_srcset_url(el.attr("srcset")))
+}
+
+fn is_small_ui_image(el: &scraper::node::Element) -> bool {
+    for attr in ["width", "height"] {
+        if let Some(raw) = el.attr(attr) {
+            if let Ok(px) = raw.trim().trim_end_matches("px").parse::<f64>() {
+                if px > 0.0 && px <= 120.0 {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(style) = el.attr("style") {
+        for cap in CSS_DIM_RE.captures_iter(style) {
+            if let Some(val) = cap.get(2).and_then(|m| m.as_str().parse::<f64>().ok()) {
+                if val > 0.0 && val <= 120.0 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn is_inside_excluded_ancestor(el: ElementRef<'_>) -> bool {
+    for ancestor in el.ancestors() {
+        let Some(anc_el) = ElementRef::wrap(ancestor) else {
+            continue;
+        };
+        let tag = anc_el.value().name();
+        if matches!(tag, "header" | "nav" | "footer" | "aside") {
+            return true;
+        }
+        let classes = anc_el.value().attr("class").unwrap_or("").to_ascii_lowercase();
+        if classes.contains("payment")
+            || classes.contains("navbar")
+            || classes.contains("footer")
+            || classes.contains("sidebar")
+            || classes.contains("comment")
+            || classes.contains("recommend")
+            || classes.contains("related")
+        {
+            return true;
+        }
+        if tag == "a" {
+            let href = anc_el.value().attr("href").unwrap_or("").to_ascii_lowercase();
+            if href.contains("premium")
+                || href.contains("paypal")
+                || href.contains("noads")
+                || href.contains("discord")
+                || href.contains("patreon")
+                || href.contains("ko-fi")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_non_reader_asset_url(url: &Url, alt: &str) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    if host.is_empty() || is_blocked_or_non_reader_host(&host) {
+        return true;
+    }
+
+    let decoded_path = urlencoding::decode(url.path())
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| url.path().to_string())
+        .to_ascii_lowercase();
+
+    if decoded_path.ends_with(".svg") || decoded_path.ends_with(".ico") {
+        return true;
+    }
+
+    // Site UI / promo / ad assets hosted under demonicscans.org/img/...
+    if host_matches_domain(&host, SOURCE_HOST)
+        && (decoded_path.starts_with("/img/") || decoded_path.starts_with("/images/"))
+    {
+        return true;
+    }
+
+    let banned_path_tokens = [
+        "free_ads",
+        "no-ads",
+        "noads",
+        "demon-logo",
+        "demon-title",
+        "/logo",
+        "favicon",
+        "paypal",
+        "credit-card",
+        "discord",
+        "patreon",
+        "ko-fi",
+        "kofi",
+        "donate",
+        "sponsor",
+        "banner",
+        "/ads/",
+        "/ad/",
+        "advert",
+        "avatar",
+        "/icons/",
+        "/icon/",
+        "emoji",
+        "spinner",
+        "loader",
+        "loading.",
+        "placeholder",
+        "thumbnail",
+        "/thumb/",
+    ];
+    if banned_path_tokens.iter().any(|tok| decoded_path.contains(tok)) {
+        return true;
+    }
+
+    let alt_lower = alt.to_ascii_lowercase();
+    if alt_lower.contains("paypal")
+        || alt_lower.contains("credit card")
+        || alt_lower.contains("discord")
+        || alt_lower.contains("patreon")
+        || alt_lower.contains("logo")
+        || alt_lower.contains("advertisement")
+    {
+        return true;
+    }
+
+    false
+}
+
+fn url_matches_chapter_token(url: &Url, chapter_token: &str) -> bool {
+    let token = chapter_token.trim().to_ascii_lowercase();
+    if token.is_empty() {
+        return false;
+    }
+    let token_dot = format!("{token}.");
+    let token_num = token.parse::<f64>().ok();
+
+    for seg in url.path().split('/').filter(|s| !s.is_empty()) {
+        let decoded = urlencoding::decode(seg)
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| seg.to_string())
+            .to_ascii_lowercase();
+        let trimmed = decoded.trim();
+        if trimmed == token || trimmed == token_dot {
+            return true;
+        }
+        if let Some(target_num) = token_num {
+            let stripped = trimmed.trim_end_matches('.');
+            if let Ok(seg_num) = stripped.parse::<f64>() {
+                if (seg_num - target_num).abs() < f64::EPSILON {
+                    return true;
+                }
+            }
+            if let Some(parsed_ch) = parse_number(trimmed) {
+                if (parsed_ch - target_num).abs() < f64::EPSILON {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_page_like_filename(url: &Url) -> bool {
+    let filename = url
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .unwrap_or("");
+    let decoded = urlencoding::decode(filename)
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| filename.to_string());
+    PAGE_FILENAME_RE.is_match(decoded.trim())
 }
 
 fn normalize_chapter_url(raw_value: &str, base_url: &str) -> Option<String> {
@@ -311,12 +572,12 @@ impl DemonicScansSource {
                 )
             })?;
 
-        let cover_sel = Selector::parse("#manga-page img[src]").unwrap();
+        let cover_sel = Selector::parse("#manga-page img[src], #manga-page img[data-src]").unwrap();
         let cover_url = doc
             .select(&cover_sel)
             .next()
-            .and_then(|el| el.value().attr("src"))
-            .and_then(|src| allowed_absolute_url(src, final_url, COVER_HOSTS));
+            .and_then(|el| extract_image_raw_url(el.value()))
+            .and_then(|src| allowed_absolute_url(src, final_url, COVER_BASE_DOMAINS));
 
         let desc_sel = Selector::parse("#manga-info-rightColumn .white-font").unwrap();
         let description = doc
@@ -363,7 +624,7 @@ impl DemonicScansSource {
             doc.select(&og_sel)
                 .next()
                 .and_then(|el| el.value().attr("content"))
-                .and_then(|c| allowed_absolute_url(c, final_url, COVER_HOSTS))
+                .and_then(|c| allowed_absolute_url(c, final_url, COVER_BASE_DOMAINS))
         });
 
         Ok(MangaMetadata {
@@ -491,49 +752,85 @@ impl DemonicScansSource {
                 format!("Demonic Scans could not identify the chapter number from {reader_url}.")
             })?;
 
-        let img_sel = Selector::parse(".imgholder").unwrap();
+        // Stage 1: Check known reader image selectors (not limited to .imgholder)
+        let primary_sel = Selector::parse(
+            "img.imgholder, .imgholder img, #readerarea img, .reading-content img, .reader-area img, .chapter-content img, .container-chapter-reader img, .page-break img",
+        )
+        .unwrap();
+
         let mut candidates: Vec<(String, usize)> = Vec::new();
         let mut seen = HashSet::new();
-        let expected_segment = format!("{}.", chapter_token.to_ascii_lowercase());
 
-        for (source_position, image) in doc.select(&img_sel).enumerate() {
-            let el = image.value();
-            let raw_url = el
-                .attr("data-src")
-                .or_else(|| el.attr("data-lazy-src"))
-                .or_else(|| el.attr("data-original"))
-                .or_else(|| el.attr("src"))
-                .or_else(|| first_srcset_url(el.attr("srcset")));
-            let Some(raw_url) = raw_url else {
-                continue;
-            };
-            let Some(page_url) = allowed_absolute_url(raw_url, reader_url, PAGE_IMAGE_HOSTS) else {
-                continue;
-            };
-            if seen.contains(&page_url) {
-                continue;
+        let evaluate_candidates = |selector: &Selector,
+                                   strict_fallback: bool,
+                                   out: &mut Vec<(String, usize)>,
+                                   seen_urls: &mut HashSet<String>| {
+            for (source_position, image) in doc.select(selector).enumerate() {
+                if is_inside_excluded_ancestor(image) {
+                    continue;
+                }
+                let el = image.value();
+                if is_small_ui_image(el) {
+                    continue;
+                }
+                let Some(raw_url) = extract_image_raw_url(el) else {
+                    continue;
+                };
+                let Some(parsed_url) = resolve_http_url(raw_url, reader_url) else {
+                    continue;
+                };
+                let alt = clean_text(el.attr("alt").unwrap_or(""));
+                if is_non_reader_asset_url(&parsed_url, &alt) {
+                    continue;
+                }
+
+                let host = parsed_url
+                    .host_str()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let alt_chapter_number = parse_number(&alt);
+                if let (Some(target_ch), Some(alt_ch)) = (chapter_number, alt_chapter_number) {
+                    if (alt_ch - target_ch).abs() > f64::EPSILON {
+                        continue;
+                    }
+                }
+                let chapter_label_matches =
+                    chapter_number.is_some() && alt_chapter_number == chapter_number;
+                let url_belongs_to_chapter = url_matches_chapter_token(&parsed_url, &chapter_token);
+                let known_cdn = is_known_image_host(&host);
+                let page_like = has_page_like_filename(&parsed_url);
+                let has_image_ext = IMAGE_EXT_RE.is_match(parsed_url.as_str());
+
+                let is_valid = if strict_fallback {
+                    // Document-wide fallback: require clear chapter association or known comic CDN + image file
+                    (chapter_label_matches && (has_image_ext || known_cdn))
+                        || (url_belongs_to_chapter && (page_like || known_cdn || has_image_ext))
+                        || (known_cdn && page_like)
+                } else {
+                    // Inside reader selectors (.imgholder, #readerarea, .reading-content, etc.)
+                    chapter_label_matches
+                        || url_belongs_to_chapter
+                        || (known_cdn && (has_image_ext || page_like))
+                        || page_like
+                };
+
+                if !is_valid {
+                    continue;
+                }
+
+                let page_url = parsed_url.to_string();
+                if seen_urls.insert(page_url.clone()) {
+                    out.push((page_url, source_position));
+                }
             }
-            let alt = clean_text(el.attr("alt").unwrap_or(""));
-            let chapter_label_matches =
-                chapter_number.is_some() && parse_number(&alt) == chapter_number;
+        };
 
-            let url_belongs_to_chapter = Url::parse(&page_url)
-                .ok()
-                .map(|parsed| {
-                    parsed.path().split('/').any(|seg| {
-                        let decoded = urlencoding::decode(seg)
-                            .map(|c| c.into_owned())
-                            .unwrap_or_else(|_| seg.to_string());
-                        decoded.to_ascii_lowercase() == expected_segment
-                    })
-                })
-                .unwrap_or(false);
+        evaluate_candidates(&primary_sel, false, &mut candidates, &mut seen);
 
-            if !chapter_label_matches && !url_belongs_to_chapter {
-                continue;
-            }
-            seen.insert(page_url.clone());
-            candidates.push((page_url, source_position));
+        // Stage 2: Broad document fallback in case Demonic Scans changes reader container classes
+        if candidates.is_empty() {
+            let fallback_sel = Selector::parse("body img").unwrap();
+            evaluate_candidates(&fallback_sel, true, &mut candidates, &mut seen);
         }
 
         if candidates.is_empty() {
@@ -543,7 +840,7 @@ impl DemonicScansSource {
                 heading.clone()
             };
             return Err(format!(
-                "Demonic Scans found no valid reader images for {label_desc} in {reader_url}; expected .imgholder images on {IMAGE_HOST}."
+                "Demonic Scans não encontrou páginas válidas para {label_desc} em {reader_url}. O site pode estar indisponível ou mudou a estrutura do leitor."
             ));
         }
 
@@ -696,7 +993,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pages.chapter_id, chapters[0].id);
-        assert_eq!(pages.pages.len(), 28);
+        assert_eq!(pages.pages.len(), 29);
+        assert!(!pages.pages.iter().any(|p| p.url.contains("free_ads") || p.url.contains("/76.")));
+        assert!(pages.pages.last().unwrap().url.contains("cdn2.librarydm.com"));
         assert_eq!(
             pages.prev_chapter_id.as_deref(),
             Some("https://demonicscans.org/chaptered.php?chapter=76&manga=12914")
@@ -713,5 +1012,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pages_canonical.chapter_id, chapters[0].id);
+    }
+
+    #[test]
+    fn parses_demonic_chapter_20_root_cdn_and_filters_promos() {
+        let html = r#"
+        <html><body>
+          <header>
+            <img src="/img/demon-logo-sm.png" style="width: 40px; height: 40px;">
+            <img src="/img/demon-title-sm.png" style="width: 160px; height: 36px;">
+          </header>
+          <div class="chapter-info"><h2>Chapter 20</h2></div>
+          <a class="prevchap" href="/chaptered.php?manga=12431&chapter=19">Prev</a>
+          <a class="nextchap" href="/chaptered.php?manga=12431&chapter=21">Next</a>
+          <a href="/premium.php?return_to=ch20"><img class="imgholder" src="/img/free_ads.jpg"></a>
+          <div class="payment-icons">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/b/b5/PayPal.svg" alt="PayPal Icon">
+            <img src="https://cdn-icons-png.flaticon.com/512/633/633611.png" alt="General Credit Card Icon">
+          </div>
+          <img alt="My Ruined Academy Chapter 20 1" class="imgholder" src="https://demoniclibs.com/My Ruined Academy/20/1.jpg">
+          <img alt="My Ruined Academy Chapter 20 2" class="imgholder" src="https://demoniclibs.com/My Ruined Academy/20/2.jpg">
+          <img alt="My Ruined Academy Chapter 20 3" class="imgholder" src="https://demoniclibs.com/My Ruined Academy/20/3.jpg">
+        </body></html>
+        "#;
+        let url = "https://demonicscans.org/title/My-Ruined-Academy/chapter/20/1";
+        let res = DemonicScansSource::parse_pages_html(url, url, &Html::parse_document(html)).unwrap();
+        assert_eq!(res.pages.len(), 3);
+        assert_eq!(res.pages[0].url, "https://demoniclibs.com/My%20Ruined%20Academy/20/1.jpg");
+        assert_eq!(res.pages[1].url, "https://demoniclibs.com/My%20Ruined%20Academy/20/2.jpg");
+        assert_eq!(res.pages[2].url, "https://demoniclibs.com/My%20Ruined%20Academy/20/3.jpg");
+    }
+
+    #[test]
+    fn parses_alternate_cdn_lazy_attributes_and_non_imgholder_containers() {
+        let html = r#"
+        <html><body>
+          <div class="chapter-info"><h2>Chapter 42</h2></div>
+          <div class="reading-content">
+            <img data-src="https://librarydm.com/Some%20Manga/42/0.webp" alt="Page 0">
+            <img data-lazy-src="https://img-mirror.example.net/comics/42/1.jpg" alt="Chapter 42 Page 1">
+            <img src="https://cdn3.demoniclibs.com/Some%20Manga/42/2.png?v=99" alt="Chapter 42 Page 2">
+            <img src="https://doubleclick.net/ads/42/banner.jpg" alt="Ad">
+          </div>
+        </body></html>
+        "#;
+        let url = "https://demonicscans.org/title/Some-Manga/chapter/42/1";
+        let res = DemonicScansSource::parse_pages_html(url, url, &Html::parse_document(html)).unwrap();
+        assert_eq!(res.pages.len(), 3);
+        assert_eq!(res.pages[0].url, "https://librarydm.com/Some%20Manga/42/0.webp");
+        assert_eq!(res.pages[1].url, "https://img-mirror.example.net/comics/42/1.jpg");
+        assert_eq!(res.pages[2].url, "https://cdn3.demoniclibs.com/Some%20Manga/42/2.png?v=99");
     }
 }

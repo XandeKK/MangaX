@@ -261,11 +261,11 @@ export const MangaDetailModal: React.FC<MangaDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/85 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/85 backdrop-blur-sm px-safe"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-4xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden h-[94dvh] sm:h-auto sm:max-h-[92vh] flex flex-col pb-safe"
+        className="relative w-full max-w-4xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92dvh] h-[92dvh] sm:h-auto sm:max-h-[92vh] flex flex-col pb-safe"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile Sheet Drag Indicator */}
@@ -274,7 +274,7 @@ export const MangaDetailModal: React.FC<MangaDetailModalProps> = ({
         </div>
 
         {/* Top Header Scrim Bar */}
-        <div className="flex items-center justify-between px-3 sm:px-6 py-2.5 sm:py-4 border-b border-neutral-800 bg-neutral-950/70 shrink-0">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-2.5 sm:py-4 border-b border-neutral-800 bg-neutral-950/70 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"

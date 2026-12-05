@@ -14,7 +14,7 @@
     "tauri:build": "tauri build",
     "tauri:android:init": "tauri android init && node scripts/configure-android-signing.mjs",
     "tauri:android:signing": "node scripts/configure-android-signing.mjs",
-    "tauri:android:dev": "tauri android dev",
+    "tauri:android:dev": "node scripts/configure-android-signing.mjs && tauri android dev",
     "tauri:android:build": "node scripts/configure-android-signing.mjs && tauri android build",
     "tauri:android:build:apk": "node scripts/configure-android-signing.mjs && tauri android build --apk",
     "tauri:android:build:aab": "node scripts/configure-android-signing.mjs && tauri android build --aab",

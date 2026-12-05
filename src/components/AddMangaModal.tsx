@@ -149,11 +149,11 @@ export const AddMangaModal: React.FC<AddMangaModalProps> = ({ isOpen, onClose, o
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm px-safe"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[94dvh] sm:max-h-[90vh] flex flex-col pb-safe"
+        className="relative w-full max-w-2xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-[90vh] flex flex-col pb-safe"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}

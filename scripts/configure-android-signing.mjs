@@ -226,6 +226,70 @@ export function patchGradleSigning(originalContent) {
   return content;
 }
 
+const ANDROID_MAIN_SRC_DIR = path.join(
+  REPO_ROOT,
+  'src-tauri',
+  'gen',
+  'android',
+  'app',
+  'src',
+  'main',
+);
+
+function findMainActivityKt(dir) {
+  if (!fs.existsSync(dir)) return null;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const nested = findMainActivityKt(full);
+      if (nested) return nested;
+    } else if (entry.isFile() && entry.name === 'MainActivity.kt') {
+      return full;
+    }
+  }
+  return null;
+}
+
+export function patchMainActivityInsets(originalContent) {
+  const pkgMatch = originalContent.match(/^package\s+[^\r\n]+/m);
+  const pkgLine = pkgMatch ? pkgMatch[0].trim() : 'package com.mangax.desktop';
+
+  return `${pkgLine}
+
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+// MANGAX_ANDROID_INSETS_CONFIGURED
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(Color.parseColor("#0A0A0A")),
+      navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#0A0A0A")),
+    )
+    super.onCreate(savedInstanceState)
+
+    val rootView = findViewById<View>(android.R.id.content)
+    rootView.setBackgroundColor(Color.parseColor("#0A0A0A"))
+    ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
+      val insets = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or
+          WindowInsetsCompat.Type.displayCutout() or
+          WindowInsetsCompat.Type.ime(),
+      )
+      view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.requestApplyInsets(rootView)
+  }
+}
+`;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const fileFlagIdx = args.indexOf('--file');
@@ -259,6 +323,19 @@ function main() {
   } else {
     fs.writeFileSync(gradleFilePath, patched, 'utf8');
     console.log(`[android-signing] Configured Android release signing in ${path.relative(REPO_ROOT, gradleFilePath)}`);
+  }
+
+  // Also ensure MainActivity.kt applies native system bar & display cutout insets
+  if (fileFlagIdx === -1) {
+    const mainActivityPath = findMainActivityKt(ANDROID_MAIN_SRC_DIR);
+    if (mainActivityPath) {
+      const origActivity = fs.readFileSync(mainActivityPath, 'utf8');
+      const patchedActivity = patchMainActivityInsets(origActivity);
+      if (origActivity.replace(/\r\n/g, '\n') !== patchedActivity) {
+        fs.writeFileSync(mainActivityPath, patchedActivity, 'utf8');
+        console.log(`[android-signing] Configured native edge-to-edge safe insets in ${path.relative(REPO_ROOT, mainActivityPath)}`);
+      }
+    }
   }
 }
 

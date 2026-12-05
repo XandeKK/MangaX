@@ -24,10 +24,10 @@ export const Header: React.FC<HeaderProps> = ({
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
   return (
-    <header className="sticky top-0 z-40 bg-neutral-950/92 backdrop-blur-md border-b border-neutral-800 pt-safe px-safe">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-40 w-full bg-neutral-950/92 backdrop-blur-md border-b border-neutral-800 pt-safe px-safe">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Strict Top Bar Contract: Zone 1 (Wordmark) — Zone 2 (4-5 Nav Links on Desktop) — Zone 3 (Primary Action) */}
-        <div className="flex items-center justify-between gap-3 md:gap-8 h-14 md:h-16">
+        <div className="flex items-center justify-between gap-2 sm:gap-4 md:gap-8 h-14 md:h-16 min-w-0">
 
           {/* Zone 1: Single text element wordmark */}
           <button

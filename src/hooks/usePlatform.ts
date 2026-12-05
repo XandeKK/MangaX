@@ -84,38 +84,61 @@ export function useAppResume(onResume: () => void): void {
 }
 
 /**
- * Integrates modal/overlay dismissal with Android hardware/gesture Back navigation.
- * Pushes a lightweight history marker when an overlay opens and calls `onBack` on popstate.
+ * Single centralized Android hardware/gesture Back navigation coordinator.
+ *
+ * Maintains at most ONE synthetic history guard entry whenever any overlay or
+ * sub-view is open. Switching directly between overlays (e.g., closing the
+ * chapter list modal and opening the Reader) keeps the single guard active
+ * without calling `window.history.back()`, avoiding the asynchronous `popstate`
+ * race that previously dismissed the newly opened Reader.
  */
-export function useBackNavigation(isOpen: boolean, onBack: () => void, key: string): void {
+export function useOverlayBackNavigation(
+  activeOverlayKey: string | null,
+  onBack: () => void,
+): void {
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
-  const pushedRef = useRef(false);
+  const activeKeyRef = useRef<string | null>(activeOverlayKey);
+  activeKeyRef.current = activeOverlayKey;
+  const hasGuardRef = useRef(false);
+  const ignorePopCountRef = useRef(0);
 
   useEffect(() => {
-    if (!isOpen || typeof window === 'undefined') return;
-
-    const marker = { mangaxOverlay: key };
-    window.history.pushState(marker, '');
-    pushedRef.current = true;
+    if (typeof window === 'undefined') return;
 
     const handlePopState = () => {
-      if (pushedRef.current) {
-        pushedRef.current = false;
-        onBackRef.current();
+      if (ignorePopCountRef.current > 0) {
+        ignorePopCountRef.current -= 1;
+        return;
       }
+      if (!activeKeyRef.current) {
+        hasGuardRef.current = false;
+        return;
+      }
+
+      hasGuardRef.current = false;
+      onBackRef.current();
     };
 
     window.addEventListener('popstate', handlePopState);
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      if (pushedRef.current) {
-        pushedRef.current = false;
-        // Clean up our synthetic history entry when closed via UI button instead of Back
-        if (window.history.state?.mangaxOverlay === key) {
-          window.history.back();
-        }
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (activeOverlayKey) {
+      if (!hasGuardRef.current) {
+        window.history.pushState({ mangaxBackGuard: true }, '');
+        hasGuardRef.current = true;
       }
-    };
-  }, [isOpen, key]);
+    } else if (hasGuardRef.current) {
+      hasGuardRef.current = false;
+      if (window.history.state?.mangaxBackGuard === true) {
+        ignorePopCountRef.current += 1;
+        window.history.back();
+      }
+    }
+  }, [activeOverlayKey]);
 }
+

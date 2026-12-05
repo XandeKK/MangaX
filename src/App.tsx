@@ -15,7 +15,7 @@ import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { SourceManagementView } from './components/SourceManagementView';
 import { listen } from '@tauri-apps/api/event';
 import { api, isNativeApp, proxiedImageUrl } from './services/api';
-import { useAppResume, useBackNavigation } from './hooks/usePlatform';
+import { useAppResume, useOverlayBackNavigation } from './hooks/usePlatform';
 import { Manga, NotificationItem } from './types';
 
 export default function App() {
@@ -33,6 +33,7 @@ export default function App() {
 
   // Modals and Active Reader
   const [selectedMangaId, setSelectedMangaId] = useState<string | null>(null);
+  const [returnToMangaId, setReturnToMangaId] = useState<string | null>(null);
   const [activeReadingChapterId, setActiveReadingChapterId] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
@@ -106,44 +107,55 @@ export default function App() {
     }, [loadNotifications, loadMangas, activeReadingChapterId])
   );
 
-  // Android hardware / gesture Back button navigation hierarchy
-  useBackNavigation(
-    Boolean(activeReadingChapterId),
+  const handleCloseReader = useCallback(() => {
+    setActiveReadingChapterId(null);
+    if (returnToMangaId) {
+      setSelectedMangaId(returnToMangaId);
+      setReturnToMangaId(null);
+    }
+    void loadMangas();
+  }, [returnToMangaId, loadMangas]);
+
+  const activeOverlayKey = activeReadingChapterId
+    ? `reader:${activeReadingChapterId}`
+    : isShortcutsOpen
+    ? 'shortcuts'
+    : isNotificationsOpen
+    ? 'notifications'
+    : isAddModalOpen
+    ? 'add-manga'
+    : selectedMangaId
+    ? `manga-detail:${selectedMangaId}`
+    : activeTab !== 'library'
+    ? `subtab:${activeTab}`
+    : null;
+
+  // Single centralized Android hardware / gesture Back button handler
+  useOverlayBackNavigation(
+    activeOverlayKey,
     useCallback(() => {
-      setActiveReadingChapterId(null);
-      void loadMangas();
-    }, [loadMangas]),
-    'reader'
-  );
-  useBackNavigation(
-    Boolean(selectedMangaId) && !activeReadingChapterId,
-    useCallback(() => setSelectedMangaId(null), []),
-    'manga-detail'
-  );
-  useBackNavigation(
-    isAddModalOpen,
-    useCallback(() => setIsAddModalOpen(false), []),
-    'add-manga'
-  );
-  useBackNavigation(
-    isNotificationsOpen,
-    useCallback(() => setIsNotificationsOpen(false), []),
-    'notifications'
-  );
-  useBackNavigation(
-    isShortcutsOpen,
-    useCallback(() => setIsShortcutsOpen(false), []),
-    'shortcuts'
-  );
-  useBackNavigation(
-    activeTab !== 'library' &&
-      !activeReadingChapterId &&
-      !selectedMangaId &&
-      !isAddModalOpen &&
-      !isNotificationsOpen &&
-      !isShortcutsOpen,
-    useCallback(() => setActiveTab('library'), []),
-    'subtab'
+      if (activeReadingChapterId) {
+        handleCloseReader();
+      } else if (isShortcutsOpen) {
+        setIsShortcutsOpen(false);
+      } else if (isNotificationsOpen) {
+        setIsNotificationsOpen(false);
+      } else if (isAddModalOpen) {
+        setIsAddModalOpen(false);
+      } else if (selectedMangaId) {
+        setSelectedMangaId(null);
+      } else if (activeTab !== 'library') {
+        setActiveTab('library');
+      }
+    }, [
+      activeReadingChapterId,
+      handleCloseReader,
+      isShortcutsOpen,
+      isNotificationsOpen,
+      isAddModalOpen,
+      selectedMangaId,
+      activeTab,
+    ])
   );
 
   // Global key listener for shortcuts modal (?)
@@ -183,6 +195,7 @@ export default function App() {
       }
 
       if (targetChapterId) {
+        setReturnToMangaId(null);
         setActiveReadingChapterId(targetChapterId);
       } else {
         setSelectedMangaId(manga.id);
@@ -227,8 +240,8 @@ export default function App() {
         isNotificationsOpen={isNotificationsOpen}
       />
 
-      {/* Main Content Area (extra bottom padding on mobile to clear bottom tab bar) */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:py-6 pb-24 md:pb-8 px-safe">
+      {/* Main Content Area (safe horizontal margins + extra bottom space to clear bottom tab bar) */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-safe-page sm:px-6 lg:px-8 pt-4 sm:py-6 pb-safe-nav md:pb-8">
 
         {/* View 1: Biblioteca de Obras */}
         {activeTab === 'library' && (
@@ -432,17 +445,24 @@ export default function App() {
       <MobileNavBar activeTab={activeTab} setActiveTab={setActiveTab} />
 
       {/* Manga Detail Modal */}
-      {selectedMangaId && (
+      {selectedMangaId && !activeReadingChapterId && (
         <MangaDetailModal
           mangaId={selectedMangaId}
           isOpen={true}
-          onClose={() => setSelectedMangaId(null)}
+          onClose={() => {
+            setSelectedMangaId(null);
+            setReturnToMangaId(null);
+          }}
           onStartReading={(chapterId) => {
+            setReturnToMangaId(selectedMangaId);
             setSelectedMangaId(null);
             setActiveReadingChapterId(chapterId);
           }}
           onMangaUpdated={loadMangas}
-          onMangaDeleted={loadMangas}
+          onMangaDeleted={() => {
+            setReturnToMangaId(null);
+            void loadMangas();
+          }}
         />
       )}
 
@@ -460,10 +480,7 @@ export default function App() {
       {activeReadingChapterId && (
         <Reader
           chapterId={activeReadingChapterId}
-          onClose={() => {
-            setActiveReadingChapterId(null);
-            loadMangas();
-          }}
+          onClose={handleCloseReader}
           onChapterChange={(nextId) => setActiveReadingChapterId(nextId)}
           onChapterFinished={() => loadMangas()}
         />
@@ -482,7 +499,10 @@ export default function App() {
         notifications={notifications}
         onReadNotification={handleReadNotification}
         onClearAll={handleClearNotifications}
-        onOpenChapter={(chapterId) => setActiveReadingChapterId(chapterId)}
+        onOpenChapter={(chapterId) => {
+          setReturnToMangaId(null);
+          setActiveReadingChapterId(chapterId);
+        }}
       />
 
     </div>

@@ -63,6 +63,11 @@ export const Reader: React.FC<ReaderProps> = ({
   const singleTapTimerRef = useRef<number | null>(null);
   const lastTouchEndAtRef = useRef<number>(0);
 
+  // Per-page resilient image loading & retry state
+  const [failedPages, setFailedPages] = useState<Record<number, boolean>>({});
+  const [pageRetryCount, setPageRetryCount] = useState<Record<number, number>>({});
+  const loadRequestIdRef = useRef<number>(0);
+
   const isScrollManga = Boolean(manga && ['manhwa', 'manhua', 'webtoon'].includes(manga.type));
 
   const resetZoom = useCallback(() => {
@@ -70,13 +75,42 @@ export const Reader: React.FC<ReaderProps> = ({
     setPan({ x: 0, y: 0 });
   }, []);
 
-  // Load chapter data & pages
-  const loadChapter = async (cId: string) => {
+  const buildPageSrc = useCallback((rawUrl: string, pageIndex: number) => {
+    const base = proxiedImageUrl(rawUrl);
+    const attempt = pageRetryCount[pageIndex] || 0;
+    if (attempt === 0) return base;
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}_retry=${attempt}`;
+  }, [pageRetryCount]);
+
+  const handlePageImageError = useCallback((pageIndex: number) => {
+    setFailedPages((prev) => (prev[pageIndex] ? prev : { ...prev, [pageIndex]: true }));
+  }, []);
+
+  const handleRetryPageImage = useCallback((pageIndex: number) => {
+    setFailedPages((prev) => {
+      if (!prev[pageIndex]) return prev;
+      const next = { ...prev };
+      delete next[pageIndex];
+      return next;
+    });
+    setPageRetryCount((prev) => ({ ...prev, [pageIndex]: (prev[pageIndex] || 0) + 1 }));
+  }, []);
+
+  // Load chapter data & pages with stale-request cancellation guard
+  const loadChapter = useCallback(async (cId: string) => {
+    const reqId = ++loadRequestIdRef.current;
     try {
       setLoading(true);
       setError(null);
+      setFailedPages({});
+      setPageRetryCount({});
+      setPages([]);
       resetZoom();
+
       const res = await api.getChapterPages(cId);
+      if (loadRequestIdRef.current !== reqId) return;
+
       setChapter(res.chapter);
       setManga(res.manga);
       setPages(res.pages);
@@ -97,18 +131,23 @@ export const Reader: React.FC<ReaderProps> = ({
       setCurrentPage(initialPage);
       setIsMarkedAsRead(Boolean(res.chapter.is_read));
     } catch (err: any) {
-      setError(err.message || 'Falha ao carregar páginas deste capítulo.');
+      if (loadRequestIdRef.current !== reqId) return;
+      setChapter((prev) => (prev?.id === cId ? prev : null));
+      setError(err?.message || 'Falha ao carregar páginas deste capítulo.');
     } finally {
-      setLoading(false);
+      if (loadRequestIdRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  };
+  }, [resetZoom]);
 
   useEffect(() => {
-    loadChapter(chapterId);
-  }, [chapterId]);
+    void loadChapter(chapterId);
+  }, [chapterId, loadChapter]);
 
   useEffect(() => {
     return () => {
+      loadRequestIdRef.current += 1;
       if (singleTapTimerRef.current !== null) window.clearTimeout(singleTapTimerRef.current);
       if (progressDebounceRef.current !== null) window.clearTimeout(progressDebounceRef.current);
     };
@@ -530,17 +569,24 @@ export const Reader: React.FC<ReaderProps> = ({
 
   if (loading) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950 text-white p-6 text-center">
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950 text-white p-6 text-center px-safe pt-safe pb-safe">
         <Loader2 className="w-8 h-8 animate-spin text-amber-400 mb-3" />
         <p className="text-sm font-medium">Abrindo páginas no MangaX Reader...</p>
         <p className="text-xs text-neutral-500 mt-1">Carregando com proteção contra anúncios e redirecionamentos</p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-6 px-4 min-h-[44px] text-xs font-semibold text-neutral-300 bg-neutral-900 border border-neutral-800 hover:bg-neutral-800 rounded-lg transition-colors"
+        >
+          Cancelar
+        </button>
       </div>
     );
   }
 
   if (error || !chapter || !manga || pages.length === 0) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950 text-white p-4 sm:p-6">
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-neutral-950 text-white p-4 sm:p-6 px-safe pt-safe pb-safe">
         <div className="p-5 sm:p-6 bg-neutral-900 border border-neutral-800 rounded-2xl max-w-lg w-full text-center shadow-2xl">
           <div className="w-10 h-10 rounded-full bg-rose-500/10 text-rose-400 flex items-center justify-center mx-auto mb-3">
             <BookOpen className="w-5 h-5" />
@@ -548,7 +594,7 @@ export const Reader: React.FC<ReaderProps> = ({
           <p className="text-base font-bold text-white mb-1">
             {pages.length === 0 && !error ? 'Páginas Não Detectadas' : 'Dificuldade ao Carregar Leitura'}
           </p>
-          <p className="text-xs text-neutral-400 mb-5 leading-relaxed">
+          <p className="text-xs text-neutral-400 mb-5 leading-relaxed break-words">
             {error || 'O site da fonte pode estar utilizando scripts dinâmicos ou proteção contra leitura embutida. Você pode tentar novamente ou abrir o capítulo na fonte original.'}
           </p>
 
@@ -566,7 +612,7 @@ export const Reader: React.FC<ReaderProps> = ({
 
             <button
               type="button"
-              onClick={() => loadChapter(chapterId)}
+              onClick={() => void loadChapter(chapterId)}
               className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-neutral-800 hover:bg-neutral-700 rounded-lg border border-neutral-700 transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -820,7 +866,7 @@ export const Reader: React.FC<ReaderProps> = ({
               <div className="w-full flex flex-col items-center gap-0 m-0 p-0 leading-none">
                 {pages.map((p, idx) => (
                   <div
-                    key={idx}
+                    key={`${p.index}-${pageRetryCount[p.index] || 0}`}
                     data-page-index={idx + 1}
                     ref={(node) => {
                       if (node) webtoonPageRefs.current.set(idx + 1, node);
@@ -830,14 +876,36 @@ export const Reader: React.FC<ReaderProps> = ({
                       scrollSnap ? 'snap-start snap-always' : ''
                     }`}
                   >
-                    <img
-                      src={proxiedImageUrl(p.url)}
-                      alt={`Página ${p.index}`}
-                      loading="lazy"
-                      decoding="async"
-                      className="block w-full h-auto max-w-full m-0 p-0 border-0 align-top pointer-events-none"
-                      onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
-                    />
+                    {failedPages[p.index] ? (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full py-10 px-4 bg-neutral-900/90 border-y border-neutral-800 flex flex-col items-center justify-center text-center gap-2.5 leading-normal"
+                      >
+                        <p className="text-xs text-neutral-300 font-medium">
+                          Página {p.index} falhou ao carregar
+                        </p>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRetryPageImage(p.index);
+                          }}
+                          className="min-h-[44px] px-4 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-xs font-semibold text-amber-400 flex items-center gap-1.5"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Recarregar página</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <img
+                        src={buildPageSrc(p.url, p.index)}
+                        alt={`Página ${p.index}`}
+                        loading="lazy"
+                        decoding="async"
+                        className="block w-full h-auto max-w-full m-0 p-0 border-0 align-top pointer-events-none"
+                        onError={() => handlePageImageError(p.index)}
+                      />
+                    )}
                   </div>
                 ))}
               </div>
@@ -887,22 +955,58 @@ export const Reader: React.FC<ReaderProps> = ({
               {/* For RTL Manga: Page 2 is on Left, Page 1 is on Right */}
               {pages[currentPage] && (
                 <div className="max-h-[90dvh] max-w-[49vw] flex items-center justify-center bg-neutral-950">
-                  <img
-                    src={proxiedImageUrl(pages[currentPage].url)}
-                    alt={`Página ${currentPage + 1}`}
-                    className="max-h-[90dvh] max-w-[49vw] w-auto object-contain pointer-events-none"
-                    onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
-                  />
+                  {failedPages[pages[currentPage].index] ? (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-5 rounded-xl bg-neutral-900 border border-neutral-800 flex flex-col items-center gap-2.5 text-center"
+                    >
+                      <p className="text-xs text-neutral-300">Página {pages[currentPage].index} falhou</p>
+                      <button
+                        type="button"
+                        onClick={() => handleRetryPageImage(pages[currentPage].index)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-neutral-800 border border-neutral-700 text-xs font-semibold text-amber-400 flex items-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Recarregar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <img
+                      key={`${pages[currentPage].index}-${pageRetryCount[pages[currentPage].index] || 0}`}
+                      src={buildPageSrc(pages[currentPage].url, pages[currentPage].index)}
+                      alt={`Página ${currentPage + 1}`}
+                      className="max-h-[90dvh] max-w-[49vw] w-auto object-contain pointer-events-none"
+                      onError={() => handlePageImageError(pages[currentPage].index)}
+                    />
+                  )}
                 </div>
               )}
               {pages[currentPage - 1] && (
                 <div className="max-h-[90dvh] max-w-[49vw] flex items-center justify-center bg-neutral-950">
-                  <img
-                    src={proxiedImageUrl(pages[currentPage - 1].url)}
-                    alt={`Página ${currentPage}`}
-                    className="max-h-[90dvh] max-w-[49vw] w-auto object-contain pointer-events-none"
-                    onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
-                  />
+                  {failedPages[pages[currentPage - 1].index] ? (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="p-5 rounded-xl bg-neutral-900 border border-neutral-800 flex flex-col items-center gap-2.5 text-center"
+                    >
+                      <p className="text-xs text-neutral-300">Página {pages[currentPage - 1].index} falhou</p>
+                      <button
+                        type="button"
+                        onClick={() => handleRetryPageImage(pages[currentPage - 1].index)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-neutral-800 border border-neutral-700 text-xs font-semibold text-amber-400 flex items-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Recarregar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <img
+                      key={`${pages[currentPage - 1].index}-${pageRetryCount[pages[currentPage - 1].index] || 0}`}
+                      src={buildPageSrc(pages[currentPage - 1].url, pages[currentPage - 1].index)}
+                      alt={`Página ${currentPage}`}
+                      className="max-h-[90dvh] max-w-[49vw] w-auto object-contain pointer-events-none"
+                      onError={() => handlePageImageError(pages[currentPage - 1].index)}
+                    />
+                  )}
                 </div>
               )}
             </div>
@@ -911,20 +1015,41 @@ export const Reader: React.FC<ReaderProps> = ({
           /* Single page mode: centered single page with pinch-zoom & pan */
           <div className={`w-full h-full flex items-center justify-center p-1 sm:p-4 ${fitMode === 'original' || fitMode === 'fit_width' ? 'overflow-y-auto touch-scroll-y' : 'overflow-hidden'}`}>
             {pages[currentPage - 1] ? (
-              <div
-                className="flex items-center justify-center will-change-transform"
-                style={{
-                  transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                  transition: isPanningRef.current ? 'none' : 'transform 120ms ease-out',
-                }}
-              >
-                <img
-                  src={proxiedImageUrl(pages[currentPage - 1].url)}
-                  alt={`Página ${currentPage}`}
-                  className={singlePageClassName()}
-                  onError={(event) => { event.currentTarget.alt = 'Image could not be loaded through the MangaX proxy.'; }}
-                />
-              </div>
+              failedPages[pages[currentPage - 1].index] ? (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="p-6 rounded-2xl bg-neutral-900 border border-neutral-800 max-w-sm w-full mx-4 flex flex-col items-center gap-3 text-center"
+                >
+                  <p className="text-sm font-semibold text-white">Página {pages[currentPage - 1].index} não pôde ser carregada</p>
+                  <p className="text-xs text-neutral-400">
+                    Você pode tentar recarregar esta imagem ou continuar navegando pelas demais páginas.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleRetryPageImage(pages[currentPage - 1].index)}
+                    className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-400 text-neutral-950 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Recarregar página</span>
+                  </button>
+                </div>
+              ) : (
+                <div
+                  className="flex items-center justify-center will-change-transform"
+                  style={{
+                    transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                    transition: isPanningRef.current ? 'none' : 'transform 120ms ease-out',
+                  }}
+                >
+                  <img
+                    key={`${pages[currentPage - 1].index}-${pageRetryCount[pages[currentPage - 1].index] || 0}`}
+                    src={buildPageSrc(pages[currentPage - 1].url, pages[currentPage - 1].index)}
+                    alt={`Página ${currentPage}`}
+                    className={singlePageClassName()}
+                    onError={() => handlePageImageError(pages[currentPage - 1].index)}
+                  />
+                </div>
+              )
             ) : null}
           </div>
         )}
@@ -987,11 +1112,11 @@ export const Reader: React.FC<ReaderProps> = ({
       {/* Touch-Friendly Reader Settings Bottom Sheet */}
       {showSettings && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 px-safe"
           onClick={() => setShowSettings(false)}
         >
           <div
-            className="w-full max-w-md bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl p-5 pb-safe shadow-2xl space-y-5 max-h-[85dvh] overflow-y-auto touch-scroll-y"
+            className="w-full max-w-md bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl p-5 pb-safe-5 shadow-2xl space-y-5 max-h-[85dvh] overflow-y-auto touch-scroll-y"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 rounded-full bg-neutral-700 mx-auto -mt-1 sm:hidden" />

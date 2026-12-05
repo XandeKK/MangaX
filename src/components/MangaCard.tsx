@@ -193,7 +193,7 @@ export const MangaCard: React.FC<MangaCardProps> = ({ manga, onSelect, onQuickRe
           onClick={() => setShowTouchMenu(false)}
         >
           <div
-            className="w-full max-w-md bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl p-4 pb-safe shadow-2xl space-y-2"
+            className="w-full max-w-md bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl p-4 pb-safe-4 shadow-2xl space-y-2"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-10 h-1 rounded-full bg-neutral-700 mx-auto mb-2 sm:hidden" />

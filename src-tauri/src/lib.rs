@@ -185,69 +185,95 @@ pub fn run() {
                         responder.respond(text_response(400, "Invalid target URL"));
                         return;
                     };
-                    let origin = parsed_target.origin().ascii_serialization();
-
-                    match safe_fetch(
-                        &image_url,
-                        SafeFetchOptions {
-                            allowed_domains: None,
-                            allow_subdomains: true,
-                            blocked_domains: BLOCKED_AD_DOMAINS
-                                .iter()
-                                .map(|s| s.to_string())
-                                .collect(),
-                            timeout_ms: 15_000,
-                            max_bytes: 20 * 1024 * 1024,
-                            headers: vec![
-                                (
-                                    "User-Agent".into(),
-                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36".into(),
-                                ),
-                                ("Referer".into(), origin),
-                            ],
-                        },
-                    )
-                    .await
+                    let target_host = parsed_target
+                        .host_str()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let referer = if target_host == "demoniclibs.com"
+                        || target_host.ends_with(".demoniclibs.com")
+                        || target_host == "librarydm.com"
+                        || target_host.ends_with(".librarydm.com")
                     {
-                        Ok(upstream) => {
-                            if !(200..300).contains(&upstream.status) {
-                                responder.respond(text_response(
-                                    upstream.status,
-                                    "Upstream image error",
-                                ));
-                                return;
-                            }
-                            let content_type = if upstream.content_type.is_empty() {
-                                "image/jpeg".to_string()
-                            } else {
-                                upstream.content_type
-                            };
-                            if !content_type.to_ascii_lowercase().starts_with("image/") {
-                                responder.respond(text_response(
-                                    415,
-                                    "Upstream response is not an image.",
-                                ));
-                                return;
-                            }
-                            let cache_body = upstream.body.clone();
-                            let cache_ct = content_type.clone();
-                            let cache_url = image_url.clone();
-                            tokio::task::spawn_blocking(move || {
-                                write_cached_page(&page_cache_dir, &cache_url, &cache_ct, &cache_body);
-                            });
-                            let resp = Response::builder()
-                                .status(200)
-                                .header("Content-Type", content_type)
-                                .header("Cache-Control", "public, max-age=86400")
-                                .header("X-Content-Type-Options", "nosniff")
-                                .body(upstream.body)
-                                .unwrap_or_else(|_| text_response(500, "Failed to build image response"));
-                            responder.respond(resp);
-                        }
-                        Err(err) => {
-                            responder.respond(text_response(502, &format!("Proxy error: {err}")));
+                        "https://demonicscans.org/".to_string()
+                    } else {
+                        parsed_target.origin().ascii_serialization()
+                    };
+
+                    let mut candidate_urls = vec![image_url.clone()];
+                    if target_host == "demoniclibs.com" || target_host.ends_with(".demoniclibs.com") {
+                        let mirror = image_url.replacen("demoniclibs.com", "librarydm.com", 1);
+                        if mirror != image_url {
+                            candidate_urls.push(mirror);
                         }
                     }
+
+                    let mut last_error: Option<(u16, String)> = None;
+                    for attempt_url in candidate_urls {
+                        let check_attempt = state.security.is_url_allowed(&attempt_url);
+                        if !check_attempt.allowed {
+                            continue;
+                        }
+                        match safe_fetch(
+                            &attempt_url,
+                            SafeFetchOptions {
+                                allowed_domains: None,
+                                allow_subdomains: true,
+                                blocked_domains: BLOCKED_AD_DOMAINS
+                                    .iter()
+                                    .map(|s| s.to_string())
+                                    .collect(),
+                                timeout_ms: 15_000,
+                                max_bytes: 20 * 1024 * 1024,
+                                headers: vec![
+                                    (
+                                        "User-Agent".into(),
+                                        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36".into(),
+                                    ),
+                                    ("Referer".into(), referer.clone()),
+                                ],
+                            },
+                        )
+                        .await
+                        {
+                            Ok(upstream) => {
+                                if !(200..300).contains(&upstream.status) {
+                                    last_error = Some((upstream.status, "Upstream image error".to_string()));
+                                    continue;
+                                }
+                                let content_type = if upstream.content_type.is_empty() {
+                                    "image/jpeg".to_string()
+                                } else {
+                                    upstream.content_type
+                                };
+                                if !content_type.to_ascii_lowercase().starts_with("image/") {
+                                    last_error = Some((415, "Upstream response is not an image.".to_string()));
+                                    continue;
+                                }
+                                let cache_dir = page_cache_dir.clone();
+                                let cache_body = upstream.body.clone();
+                                let cache_ct = content_type.clone();
+                                let cache_url = image_url.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    write_cached_page(&cache_dir, &cache_url, &cache_ct, &cache_body);
+                                });
+                                let resp = Response::builder()
+                                    .status(200)
+                                    .header("Content-Type", content_type)
+                                    .header("Cache-Control", "public, max-age=86400")
+                                    .header("X-Content-Type-Options", "nosniff")
+                                    .body(upstream.body)
+                                    .unwrap_or_else(|_| text_response(500, "Failed to build image response"));
+                                responder.respond(resp);
+                                return;
+                            }
+                            Err(err) => {
+                                last_error = Some((502, format!("Proxy error: {err}")));
+                            }
+                        }
+                    }
+
+                    let (status, msg) = last_error.unwrap_or((502, "Proxy error".to_string()));
+                    responder.respond(text_response(status, &msg));
                     return;
                 }
 

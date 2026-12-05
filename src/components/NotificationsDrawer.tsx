@@ -27,7 +27,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
       onClick={onClose}
     >
       <div
-        className="absolute inset-x-0 bottom-0 sm:inset-y-0 sm:left-auto sm:right-0 w-full sm:max-w-sm max-h-[85dvh] sm:max-h-none bg-neutral-900 border-t sm:border-t-0 sm:border-l border-neutral-800 rounded-t-3xl sm:rounded-none shadow-2xl flex flex-col pb-safe sm:pt-safe"
+        className="absolute inset-x-0 bottom-0 sm:inset-y-0 sm:left-auto sm:right-0 w-full sm:max-w-sm max-h-[85dvh] sm:max-h-none bg-neutral-900 border-t sm:border-t-0 sm:border-l border-neutral-800 rounded-t-3xl sm:rounded-none shadow-2xl flex flex-col pb-safe px-safe sm:pt-safe"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile drag indicator */}
