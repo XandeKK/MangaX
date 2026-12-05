@@ -41,7 +41,7 @@ val releaseKeystoreProperties = Properties().apply {
 }
 
 fun resolveSigningValue(envName: String, propKey: String, fallbackPropKey: String? = null): String? {
-    val envVal = System.getenv(envName)?.trim()
+    val envVal = providers.environmentVariable(envName).orNull?.trim()
     if (!envVal.isNullOrEmpty()) return envVal
     val propVal = releaseKeystoreProperties.getProperty(propKey)?.trim()
     if (!propVal.isNullOrEmpty()) return propVal
@@ -59,12 +59,13 @@ val releaseKeyPassword = resolveSigningValue("ANDROID_KEY_PASSWORD", "keyPasswor
     ?: releaseStorePassword
 
 val resolvedReleaseKeystoreFile = releaseStoreFilePath?.let { rawPath ->
-    val normalizedPath = if (rawPath.startsWith("~/")) {
-        java.io.File(System.getProperty("user.home"), rawPath.removePrefix("~/")).path
+    val userHome = providers.systemProperty("user.home").orNull.orEmpty()
+    val normalizedPath = if (rawPath.startsWith("~/") && userHome.isNotEmpty()) {
+        File(userHome, rawPath.removePrefix("~/")).path
     } else {
         rawPath
     }
-    val rawFile = java.io.File(normalizedPath)
+    val rawFile = File(normalizedPath)
     if (rawFile.isAbsolute) rawFile else rootProject.file(normalizedPath)
 }
 
@@ -145,7 +146,11 @@ function replaceMarkedSection(content, startMarker, endMarker, replacement) {
 export function patchGradleSigning(originalContent) {
   let content = originalContent.replace(/\r\n/g, '\n');
 
-  // 1. Ensure java.util.Properties is imported
+  // 1. Ensure java.io.File and java.util.Properties are imported
+  //    (Avoids `java.io.File` colliding with Gradle's `Project.java: JavaPluginExtension` property)
+  if (!/^import\s+java\.io\.File\b/m.test(content)) {
+    content = `import java.io.File\n${content}`;
+  }
   if (!/^import\s+java\.util\.Properties\b/m.test(content)) {
     content = `import java.util.Properties\n${content}`;
   }
